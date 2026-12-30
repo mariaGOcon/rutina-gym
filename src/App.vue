@@ -13,7 +13,7 @@ const base = Object.fromEntries(EJERCICIOS.map((e) => [e.id, e]));
 const repsBase = (id) => (base[id]?.u === 's' ? [40, 40, 30] : [12, 10, 10]);
 const lineaDe = (id, kg) => ({ x: id, sets: repsBase(id).map((r) => ({ kg, reps: r })) });
 
-const { s, estado, reintentar, guardarYa, guardarEntreno } = usarDatos();
+const { s, estado, reintentar, guardarYa, guardarEntreno, guardarDescanso } = usarDatos();
 const ui = reactive({ hoja: null, volver: null, toast: null, buscar: '', filtro: 'Todos', elegidos: [], ficha: null, edita: null, metrica: 'kg', rango: 'todo', punto: null, resumen: null, error: '', entrando: false, propio: { n: '', m: 'Pecho' }, nuevo: null, mes: '', diaCal: null, codigo: '' });
 const hoy = ref(new Date()), pantalla = ref(null), grafico = ref(null), ancho = ref(320);
 setInterval(() => (hoy.value = new Date()), 60000);
@@ -99,25 +99,32 @@ function borrarDia() { const a = s.rutina.dias, i = a.indexOf(dia.value), [x] = 
 // Toca el día que va después del último que hiciste, sin fijarse en el calendario
 const diaHoy = computed(() => { const d = s.rutina?.dias || [], u = ordenados.value[ordenados.value.length - 1]; if (!u) return d[0]; let i = d.findIndex((x) => x.id === u.did); if (i < 0) i = d.findIndex((x) => x.nombre === u.dia); return d[(i + 1) % d.length]; });
 const hechoHoy = computed(() => s.logs.some((l) => l.f === hoyK.value));
-const semana = computed(() => { const L = lunesDe(fecha(hoyK.value)); return LETRA.map((l, i) => { const f = suma(L, i), k = clave(f); return { l, n: f.getDate(), hoy: k === hoyK.value, hecho: s.logs.some((x) => x.f === k), nombre: DIAS[i] }; }); });
+const semana = computed(() => { const L = lunesDe(fecha(hoyK.value)); return LETRA.map((l, i) => { const f = suma(L, i), k = clave(f); return { l, n: f.getDate(), hoy: k === hoyK.value, hecho: s.logs.some((x) => x.f === k), desc: descansa(k), nombre: DIAS[i] }; }); });
 const volumen = (l) => l.ej.reduce((t, e) => t + e.sets.reduce((a, [k, r]) => a + k * r, 0), 0);
 const del = (desde) => s.logs.filter((l) => l.f >= desde);
 const ultimos30 = computed(() => { const x = del(clave(suma(fecha(hoyK.value), -29))); return { n: x.length, kg: x.reduce((t, l) => t + volumen(l), 0) }; });
 const record = computed(() => { let mejor = {}, r = null; for (const l of ordenados.value) for (const e of l.ej) { const m = Math.max(...e.sets.map((q) => q[0])); if (m && mejor[e.x] && m > mejor[e.x]) { if (!r || l.f > r.f) r = { x: e.x, kg: m, f: l.f, antes: mejor[e.x] }; } if (m > (mejor[e.x] || 0)) mejor[e.x] = m; } return r; });
 const ordenados = computed(() => [...s.logs].sort((a, b) => (a.f < b.f ? -1 : 1)));
 
+/* Descansos */
+const descansa = (k) => s.descansos.includes(k) && !s.logs.some((l) => l.f === k);
+function ponerDescanso(k, si) {
+  const i = s.descansos.indexOf(k); if (si === i >= 0) return;
+  si ? s.descansos.push(k) : s.descansos.splice(i, 1); guardarDescanso(k, si);
+}
+
 /* Calendario */
 const porDia = computed(() => { const m = {}; ordenados.value.forEach((l) => (m[l.f] ||= []).push(l)); return m; });
 const mesDe = (k) => k.slice(0, 7);
-const primerMes = computed(() => mesDe(ordenados.value[0]?.f || hoyK.value));
+const primerMes = computed(() => mesDe([ordenados.value[0]?.f || hoyK.value, ...s.descansos].sort()[0]));
 const largo = (k, o) => { const t = fecha(k).toLocaleDateString('es-ES', o); return t[0].toUpperCase() + t.slice(1); };
 const mes = computed(() => {
   const p = fecha(ui.mes + '-01'), n = new Date(p.getFullYear(), p.getMonth() + 1, 0).getDate();
-  const dias = Array.from({ length: n }, (_, i) => { const k = clave(suma(p, i)); return { k, n: i + 1, hecho: !!porDia.value[k], hoy: k === hoyK.value, txt: largo(k, { weekday: 'long', day: 'numeric', month: 'long' }) }; });
-  return { titulo: largo(ui.mes + '-01', { month: 'long', year: 'numeric' }), hueco: (p.getDay() + 6) % 7, dias, total: dias.filter((d) => d.hecho).length };
+  const dias = Array.from({ length: n }, (_, i) => { const k = clave(suma(p, i)); return { k, n: i + 1, hecho: !!porDia.value[k], desc: descansa(k), futuro: k > hoyK.value, hoy: k === hoyK.value, txt: largo(k, { weekday: 'long', day: 'numeric', month: 'long' }) }; });
+  return { titulo: largo(ui.mes + '-01', { month: 'long', year: 'numeric' }), hueco: (p.getDay() + 6) % 7, dias, total: dias.filter((d) => d.hecho).length, desc: dias.filter((d) => d.desc).length };
 });
-// Al abrir un mes se enseña el último día entrenado
-function ponerMes(m) { ui.mes = m; ui.diaCal = Object.keys(porDia.value).filter((k) => mesDe(k) === m).sort().pop() || null; }
+// Al abrir un mes se enseña el último día entrenado o de descanso
+function ponerMes(m) { ui.mes = m; ui.diaCal = [...Object.keys(porDia.value), ...s.descansos].filter((k) => mesDe(k) === m).sort().pop() || null; }
 function moverMes(n) { const p = fecha(ui.mes + '-01'); ponerMes(mesDe(clave(new Date(p.getFullYear(), p.getMonth() + n, 1)))); }
 function calendario() { ponerMes(mesDe(hoyK.value)); abrir('calendario'); }
 const hechoEn = (e) => { const u = E(e.x).u; return e.sets.some((q) => q[0]) ? Object.entries(e.sets.reduce((o, [k, r]) => (((o[k] ||= []).push(r)), o), {})).map(([k, r]) => num(k, 2) + ' kg × ' + r.join(', ')).join(' · ') : e.sets.map((q) => q[1]).join(', ') + ' ' + u; };
@@ -178,7 +185,7 @@ function terminar() {
   if (!ej.length) { s.vivo = null; ir('hoy'); return avisar('Entreno descartado, no había series marcadas'); }
   const records = ej.map((e) => { const m = Math.max(...e.sets.map((q) => q[0])); const a = Math.max(0, ...s.logs.flatMap((l) => l.ej.filter((x) => x.x === e.x).flatMap((x) => x.sets.map((q) => q[0])))); return a && m > a ? { x: e.x, kg: m, mas: m - a } : null; }).filter(Boolean);
   const log = { id: uid(), f: clave(new Date()), did: v.dia, dia: v.nombre, ej };
-  s.logs.push(log); guardarEntreno(log);
+  s.logs.push(log); ponerDescanso(log.f, false); guardarEntreno(log);
   const d = s.rutina?.dias.find((x) => x.id === v.dia); let sube = 0;
   d?.ej.forEach((e) => { const h = v.ej.find((x) => x.x === e.x); let si = false; e.sets.forEach((q, i) => { const r = h?.sets[i]; if (r?.ok && r.kg > q.kg) { q.kg = r.kg; si = true; } }); if (si) sube++; });
   ui.resumen = { dia: v.nombre, ej: ej.length, series: ej.reduce((a, e) => a + e.sets.length, 0), kg: volumen(log), records, sube };
@@ -300,7 +307,8 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
         <div v-if="!s.rutina && !s.logs.length" class="falta"><span aria-hidden="true">🏋️</span><h3>Falta crear tu rutina</h3><p class="sub">Cuando la tengas, aquí verás tu semana, tus récords y tu progreso.</p></div>
         <template v-else>
           <div class="fila"><h3>Esta semana</h3><button class="enlace" type="button" @click="calendario()">Ver calendario</button></div>
-          <ol class="semana"><li v-for="d in semana" :key="d.n" :class="{ hecho: d.hecho, es: d.hoy }"><span>{{ d.l }}</span><b><Ic v-if="d.hecho" n="ok"/><template v-else>{{ d.n }}</template></b><em class="sr">{{ d.nombre }}{{ d.hecho ? ', entrenado' : '' }}</em></li></ol>
+          <ol class="semana"><li v-for="d in semana" :key="d.n" :class="{ hecho: d.hecho, desc: d.desc, es: d.hoy }"><span>{{ d.l }}</span><b><Ic v-if="d.hecho" n="ok"/><Ic v-else-if="d.desc" n="luna"/><template v-else>{{ d.n }}</template></b><em class="sr">{{ d.nombre }}{{ d.hecho ? ', entrenado' : d.desc ? ', descanso' : '' }}</em></li></ol>
+          <button v-if="!hechoHoy" class="descanso" type="button" :aria-pressed="descansa(hoyK)" @click="ponerDescanso(hoyK, !descansa(hoyK))"><Ic n="luna"/><span>{{ descansa(hoyK) ? 'Hoy descansas' : 'Hoy descanso' }}</span><small v-if="descansa(hoyK)">Quitar</small></button>
         </template>
         <button v-if="record" class="record" type="button" @click="s.exSel = record.x; ir('progreso')"><span class="copa"><Ic n="copa"/></span><span><small>Último récord, {{ corta(record.f) }}</small>{{ E(record.x).n }}</span><b>{{ num(record.kg) }} <small>kg</small></b></button>
         <div v-if="s.logs.length" class="dosT">
@@ -444,11 +452,12 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
       </template>
 
       <template v-else-if="ui.hoja === 'calendario'">
-        <h2>Días entrenados</h2>
-        <div class="mes"><button class="redondo" type="button" aria-label="Mes anterior" :disabled="ui.mes <= primerMes" @click="moverMes(-1)"><Ic n="atras"/></button><p aria-live="polite"><b>{{ mes.titulo }}</b><small>{{ mes.total }} {{ mes.total === 1 ? 'día entrenado' : 'días entrenados' }}</small></p><button class="redondo" type="button" aria-label="Mes siguiente" :disabled="ui.mes >= hoyK.slice(0, 7)" @click="moverMes(1)"><Ic n="sigue"/></button></div>
-        <div class="cal"><span v-for="l in LETRA" :key="l" aria-hidden="true">{{ l }}</span><i v-for="h in mes.hueco" :key="'h' + h"></i><button v-for="d in mes.dias" :key="d.k" type="button" :class="{ hecho: d.hecho, es: d.hoy }" :disabled="!d.hecho" :aria-pressed="ui.diaCal === d.k" :aria-label="d.txt + (d.hecho ? ', entrenado' : '')" @click="ui.diaCal = d.k">{{ d.n }}</button></div>
-        <div v-if="ui.diaCal" class="diaCal"><template v-for="l in porDia[ui.diaCal]" :key="l.id"><div><small>{{ largo(l.f, { weekday: 'long', day: 'numeric', month: 'long' }) }}</small><h3>{{ l.dia }}</h3></div><ul><li v-for="(e, i) in l.ej" :key="i"><button type="button" :aria-label="'Ver ' + E(e.x).n" @click="verFicha(e.x)"><Foto :e="E(e.x)"/><span class="tx"><b>{{ E(e.x).n }}</b><small>{{ hechoEn(e) }}</small></span></button></li></ul></template></div>
-        <p v-else class="peq">{{ s.logs.length ? 'Este mes no hay entrenos.' : 'Cuando termines un entreno, su día aparecerá marcado aquí.' }}</p>
+        <h2>Tu calendario</h2>
+        <div class="mes"><button class="redondo" type="button" aria-label="Mes anterior" :disabled="ui.mes <= primerMes" @click="moverMes(-1)"><Ic n="atras"/></button><p aria-live="polite"><b>{{ mes.titulo }}</b><small class="cuenta"><i class="hecho"></i>{{ mes.total }} {{ mes.total === 1 ? 'entreno' : 'entrenos' }}<i class="desc"></i>{{ mes.desc }} {{ mes.desc === 1 ? 'descanso' : 'descansos' }}</small></p><button class="redondo" type="button" aria-label="Mes siguiente" :disabled="ui.mes >= hoyK.slice(0, 7)" @click="moverMes(1)"><Ic n="sigue"/></button></div>
+        <div class="cal"><span v-for="l in LETRA" :key="l" aria-hidden="true">{{ l }}</span><i v-for="h in mes.hueco" :key="'h' + h"></i><button v-for="d in mes.dias" :key="d.k" type="button" :class="{ hecho: d.hecho, desc: d.desc, es: d.hoy }" :disabled="d.futuro" :aria-pressed="ui.diaCal === d.k" :aria-label="d.txt + (d.hecho ? ', entrenado' : d.desc ? ', descanso' : '')" @click="ui.diaCal = d.k">{{ d.n }}</button></div>
+        <div v-if="ui.diaCal && !porDia[ui.diaCal]" class="diaCal"><div><small>{{ largo(ui.diaCal, { weekday: 'long', day: 'numeric', month: 'long' }) }}</small><h3>{{ descansa(ui.diaCal) ? 'Descanso' : 'Sin entreno' }}</h3></div><button class="descanso" type="button" :aria-pressed="descansa(ui.diaCal)" @click="ponerDescanso(ui.diaCal, !descansa(ui.diaCal))"><Ic n="luna"/><span>{{ descansa(ui.diaCal) ? 'Día de descanso' : 'Marcar como descanso' }}</span><small v-if="descansa(ui.diaCal)">Quitar</small></button></div>
+        <div v-else-if="ui.diaCal" class="diaCal"><template v-for="l in porDia[ui.diaCal]" :key="l.id"><div><small>{{ largo(l.f, { weekday: 'long', day: 'numeric', month: 'long' }) }}</small><h3>{{ l.dia }}</h3></div><ul><li v-for="(e, i) in l.ej" :key="i"><button type="button" :aria-label="'Ver ' + E(e.x).n" @click="verFicha(e.x)"><Foto :e="E(e.x)"/><span class="tx"><b>{{ E(e.x).n }}</b><small>{{ hechoEn(e) }}</small></span></button></li></ul></template></div>
+        <p v-else class="peq">Toca un día para marcarlo como descanso. Los días que entrenes se marcan solos.</p>
       </template>
 
       <template v-else-if="ui.hoja === 'compartir'">

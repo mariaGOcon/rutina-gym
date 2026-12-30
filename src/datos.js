@@ -1,11 +1,11 @@
 import { reactive, watch } from 'vue';
 import { onAuthStateChanged } from 'firebase/auth';
-import { collection, doc, onSnapshot, setDoc, writeBatch } from 'firebase/firestore';
+import { collection, doc, deleteField, onSnapshot, setDoc, writeBatch } from 'firebase/firestore';
 import { auth, db } from './firebase.js';
 
 /*
   users/{uid}                 nombre, rutina y ejercicios propios
-  users/{uid}/entrenos/{mes}  un documento por mes (2026-12), con sus entrenos dentro: { entrenos: { id: entreno } }
+  users/{uid}/entrenos/{mes}  un documento por mes (2026-12), con sus entrenos y descansos: { entrenos: { id: entreno }, descansos: { '2026-12-31': true } }
   El entreno a medias se queda en el móvil (localStorage) hasta que se termina.
 */
 const copia = (v) => JSON.parse(JSON.stringify(v ?? null));
@@ -21,10 +21,11 @@ function entrenosDe(docs) {
   docs.forEach((d) => { if (esMes(d.id)) Object.entries(d.data().entrenos || {}).forEach(([id, l]) => m.set(id, deNube(id, l))); });
   return [...m.values()];
 }
+const descansosDe = (docs) => docs.flatMap((d) => (esMes(d.id) ? Object.keys(d.data().descansos || {}) : [])).sort();
 const claveVivo = (uid) => 'entreno-' + uid;
 
 export function usarDatos() {
-  const s = reactive({ user: { nombre: '', email: '' }, rutina: null, logs: [], propios: [], vivo: null, vista: 'hoy', diaSel: 0, exSel: null });
+  const s = reactive({ user: { nombre: '', email: '' }, rutina: null, logs: [], descansos: [], propios: [], vivo: null, vista: 'hoy', diaSel: 0, exSel: null });
   // fase: espera, fuera (sin sesión), cargando, lista o fallo
   const estado = reactive({ fase: auth ? 'espera' : 'fuera', motivo: '' });
   let uid = null, guardado = '', reloj = 0, soltar = [], usuario = null;
@@ -42,6 +43,7 @@ export function usarDatos() {
   }
   // merge: añade el entreno al mes sin tocar los demás, también si se guarda sin conexión
   function guardarEntreno(l) { const c = copia(l); setDoc(doc(db, 'users', uid, 'entrenos', mesDe(c.f)), { entrenos: { [c.id]: aNube(c) } }, { merge: true }).catch(fallo); }
+  function guardarDescanso(f, si) { setDoc(doc(db, 'users', uid, 'entrenos', mesDe(f)), { descansos: { [f]: si ? true : deleteField() } }, { merge: true }).catch(fallo); }
   // Pasa los entrenos sueltos de la primera versión a su mes. Copia y borrado van juntos: o se hace todo o nada
   function agruparPorMes(docs) {
     const sueltos = docs.filter((d) => !esMes(d.id)), col = collection(db, 'users', uid, 'entrenos');
@@ -59,7 +61,7 @@ export function usarDatos() {
     dejar(); usuario = u; uid = u.uid; estado.fase = 'cargando'; guardado = '';
     let vivo = null;
     try { vivo = JSON.parse(localStorage.getItem(claveVivo(uid))); } catch { /* sin almacenamiento */ }
-    Object.assign(s, { user: { nombre: (u.displayName || '').split(' ')[0], email: u.email || '' }, rutina: null, logs: [], propios: [], vivo, diaSel: 0, exSel: null });
+    Object.assign(s, { user: { nombre: (u.displayName || '').split(' ')[0], email: u.email || '' }, rutina: null, logs: [], descansos: [], propios: [], vivo, diaSel: 0, exSel: null });
     let hayFicha = false, hayEntrenos = false, agrupado = false;
     const listo = () => { if (hayFicha && hayEntrenos && estado.fase !== 'lista') { estado.fase = 'lista'; guardarYa(); } };
 
@@ -78,7 +80,7 @@ export function usarDatos() {
     }, fallo));
     soltar.push(onSnapshot(collection(db, 'users', uid, 'entrenos'), { includeMetadataChanges: true }, (q) => {
       if (q.empty && q.metadata.fromCache && navigator.onLine) return;
-      if (!hayEntrenos || q.docChanges().length) s.logs = entrenosDe(q.docs);
+      if (!hayEntrenos || q.docChanges().length) { s.logs = entrenosDe(q.docs); s.descansos = descansosDe(q.docs); }
       if (!agrupado && !q.metadata.fromCache) { agrupado = true; agruparPorMes(q.docs); }
       hayEntrenos = true; listo();
     }, fallo));
@@ -88,7 +90,7 @@ export function usarDatos() {
   if (auth) onAuthStateChanged(auth, (u) => {
     if (u) return cargar(u);
     dejar(); uid = null; usuario = null; estado.fase = 'fuera';
-    Object.assign(s, { user: { nombre: '', email: '' }, rutina: null, logs: [], propios: [], vivo: null });
+    Object.assign(s, { user: { nombre: '', email: '' }, rutina: null, logs: [], descansos: [], propios: [], vivo: null });
   });
 
   // Los cambios se agrupan para no gastar una escritura por cada toque
@@ -103,7 +105,7 @@ export function usarDatos() {
   addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') guardarYa(); });
   addEventListener('pagehide', guardarYa);
 
-  return { s, estado, reintentar, guardarYa, guardarEntreno };
+  return { s, estado, reintentar, guardarYa, guardarEntreno, guardarDescanso };
 }
 
 // Firestore devuelve las claves en otro orden, así que se comparan ordenadas
