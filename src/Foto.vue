@@ -1,8 +1,8 @@
 <script setup>
 import Ic from './Ic.vue';
 
-// e: ejercicio. k: 0 posición inicial, 1 posición final. mueve: alterna las dos
-defineProps({ e: { type: Object, required: true }, k: { type: Number, default: 0 }, mueve: Boolean });
+// e: ejercicio. Pasa de la posición inicial a la final en bucle; fija: solo la inicial
+defineProps({ e: { type: Object, required: true }, fija: Boolean });
 // Cada zona es una sola imagen: una fila por ejercicio, dos columnas (inicio y final)
 const fondo = (e, k) => ({
   backgroundImage: `url(${import.meta.env.BASE_URL}img/${e.m.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()}.webp)`,
@@ -12,10 +12,10 @@ const fondo = (e, k) => ({
 </script>
 
 <template>
-<span class="foto" :class="{ mueve }">
+<span class="foto">
   <template v-if="e.de">
-    <i :style="fondo(e, k)"></i>
-    <i v-if="mueve" class="dos" :style="fondo(e, 1)"></i>
+    <i :style="fondo(e, 0)"></i>
+    <i v-if="!fija" class="dos" :style="fondo(e, 1)"></i>
   </template>
   <Ic v-else n="pesa"/>
 </span>

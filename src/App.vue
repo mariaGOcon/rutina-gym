@@ -7,13 +7,14 @@ import { EJERCICIOS, MUSCULOS } from './ejercicios.js';
 import { DIAS, LETRA, uid, clave, fecha, suma, lunesDe, num, corta, nombreZonas } from './util.js';
 import { entrarConGoogle, cerrarSesion, mensajeDeAcceso } from './firebase.js';
 import { usarDatos } from './datos.js';
+import { codificarDia, descodificarDia } from './compartir.js';
 
 const base = Object.fromEntries(EJERCICIOS.map((e) => [e.id, e]));
 const repsBase = (id) => (base[id]?.u === 's' ? [40, 40, 30] : [12, 10, 10]);
 const lineaDe = (id, kg) => ({ x: id, sets: repsBase(id).map((r) => ({ kg, reps: r })) });
 
 const { s, estado, reintentar, guardarYa, guardarEntreno } = usarDatos();
-const ui = reactive({ hoja: null, volver: null, toast: null, buscar: '', filtro: 'Todos', elegidos: [], ficha: null, edita: null, metrica: 'kg', rango: 'todo', punto: null, resumen: null, error: '', entrando: false, propio: { n: '', m: 'Pecho' }, nuevo: null });
+const ui = reactive({ hoja: null, volver: null, toast: null, buscar: '', filtro: 'Todos', elegidos: [], ficha: null, edita: null, metrica: 'kg', rango: 'todo', punto: null, resumen: null, error: '', entrando: false, propio: { n: '', m: 'Pecho' }, nuevo: null, mes: '', diaCal: null, codigo: '' });
 const hoy = ref(new Date()), pantalla = ref(null), grafico = ref(null), ancho = ref(320);
 setInterval(() => (hoy.value = new Date()), 60000);
 const hoyK = computed(() => clave(hoy.value));
@@ -28,7 +29,7 @@ function ir(v) {
   nextTick(() => { if (pantalla.value) pantalla.value.scrollTop = 0; });
 }
 addEventListener('keydown', (e) => { if (e.key === 'Escape') cerrarHoja(); });
-function cerrarHoja() { if (ui.hoja === 'ficha' && ui.volver) { ui.hoja = ui.volver; ui.volver = null; } else ui.hoja = null; }
+function cerrarHoja() { if (ui.hoja === 'recibido') recordar(''); if (ui.hoja === 'ficha' && ui.volver) { ui.hoja = ui.volver; ui.volver = null; } else ui.hoja = null; }
 function abrir(hoja) { ui.volver = null; ui.toast = null; ui.hoja = hoja; }
 function verFicha(id) { ui.volver = ui.hoja; ui.ficha = id; ui.hoja = 'ficha'; }
 let tt;
@@ -65,7 +66,7 @@ const dia = computed(() => s.rutina?.dias[Math.min(s.diaSel, s.rutina.dias.lengt
 const cuantos = (d) => d.ej.length + (d.ej.length === 1 ? ' ejercicio' : ' ejercicios');
 const numSeries = (d) => d.ej.reduce((t, e) => t + e.sets.length, 0);
 const kgInicial = (id) => { const a = anterior(id); return a ? Math.max(...a.sets.map((q) => q[0])) : 0; };
-const objetivo = (e) => { const r = e.sets.map((q) => q.reps), u = E(e.x).u; return new Set(r).size === 1 ? `${r.length} × ${r[0]} ${u}` : `${r.join(', ')} ${u}`; };
+const objetivo = (e) => { const r = e.sets.map((q) => q.reps), u = E(e.x).u; return repsTxt(r, u); };
 const carga = (e) => { const k = e.sets.map((q) => q.kg), a = Math.min(...k), b = Math.max(...k); return b ? (a === b ? '' : num(a, 2) + ' a ') + num(b, 2) + ' kg' : E(e.x).pc ? 'Peso corporal' : 'Pon tu peso'; };
 const zonasDe = (d) => (d ? [...new Set([...(d.zonas || []), ...d.ej.map((e) => E(e.x).m)])].filter((z) => MUSCULOS.includes(z)) : []);
 function abrirPicker() { ui.elegidos = []; ui.buscar = ''; ui.filtro = zonasDe(dia.value).length ? 'De este día' : 'Todos'; abrir('picker'); }
@@ -97,7 +98,6 @@ function borrarDia() { const a = s.rutina.dias, i = a.indexOf(dia.value), [x] = 
 /* Hoy */
 // Toca el día que va después del último que hiciste, sin fijarse en el calendario
 const diaHoy = computed(() => { const d = s.rutina?.dias || [], u = ordenados.value[ordenados.value.length - 1]; if (!u) return d[0]; let i = d.findIndex((x) => x.id === u.did); if (i < 0) i = d.findIndex((x) => x.nombre === u.dia); return d[(i + 1) % d.length]; });
-const deEstaSemana = computed(() => semana.value.filter((d) => d.hecho).length);
 const hechoHoy = computed(() => s.logs.some((l) => l.f === hoyK.value));
 const semana = computed(() => { const L = lunesDe(fecha(hoyK.value)); return LETRA.map((l, i) => { const f = suma(L, i), k = clave(f); return { l, n: f.getDate(), hoy: k === hoyK.value, hecho: s.logs.some((x) => x.f === k), nombre: DIAS[i] }; }); });
 const volumen = (l) => l.ej.reduce((t, e) => t + e.sets.reduce((a, [k, r]) => a + k * r, 0), 0);
@@ -105,6 +105,60 @@ const del = (desde) => s.logs.filter((l) => l.f >= desde);
 const ultimos30 = computed(() => { const x = del(clave(suma(fecha(hoyK.value), -29))); return { n: x.length, kg: x.reduce((t, l) => t + volumen(l), 0) }; });
 const record = computed(() => { let mejor = {}, r = null; for (const l of ordenados.value) for (const e of l.ej) { const m = Math.max(...e.sets.map((q) => q[0])); if (m && mejor[e.x] && m > mejor[e.x]) { if (!r || l.f > r.f) r = { x: e.x, kg: m, f: l.f, antes: mejor[e.x] }; } if (m > (mejor[e.x] || 0)) mejor[e.x] = m; } return r; });
 const ordenados = computed(() => [...s.logs].sort((a, b) => (a.f < b.f ? -1 : 1)));
+
+/* Calendario */
+const porDia = computed(() => { const m = {}; ordenados.value.forEach((l) => (m[l.f] ||= []).push(l)); return m; });
+const mesDe = (k) => k.slice(0, 7);
+const primerMes = computed(() => mesDe(ordenados.value[0]?.f || hoyK.value));
+const largo = (k, o) => { const t = fecha(k).toLocaleDateString('es-ES', o); return t[0].toUpperCase() + t.slice(1); };
+const mes = computed(() => {
+  const p = fecha(ui.mes + '-01'), n = new Date(p.getFullYear(), p.getMonth() + 1, 0).getDate();
+  const dias = Array.from({ length: n }, (_, i) => { const k = clave(suma(p, i)); return { k, n: i + 1, hecho: !!porDia.value[k], hoy: k === hoyK.value, txt: largo(k, { weekday: 'long', day: 'numeric', month: 'long' }) }; });
+  return { titulo: largo(ui.mes + '-01', { month: 'long', year: 'numeric' }), hueco: (p.getDay() + 6) % 7, dias, total: dias.filter((d) => d.hecho).length };
+});
+// Al abrir un mes se enseña el último día entrenado
+function ponerMes(m) { ui.mes = m; ui.diaCal = Object.keys(porDia.value).filter((k) => mesDe(k) === m).sort().pop() || null; }
+function moverMes(n) { const p = fecha(ui.mes + '-01'); ponerMes(mesDe(clave(new Date(p.getFullYear(), p.getMonth() + n, 1)))); }
+function calendario() { ponerMes(mesDe(hoyK.value)); abrir('calendario'); }
+const hechoEn = (e) => { const u = E(e.x).u; return e.sets.some((q) => q[0]) ? Object.entries(e.sets.reduce((o, [k, r]) => (((o[k] ||= []).push(r)), o), {})).map(([k, r]) => num(k, 2) + ' kg × ' + r.join(', ')).join(' · ') : e.sets.map((q) => q[1]).join(', ') + ' ' + u; };
+
+/* Compartir un día */
+const repsTxt = (r, u) => (new Set(r).size === 1 ? `${r.length} × ${r[0]} ${u}` : `${r.join(', ')} ${u}`);
+const recibido = computed(() => (ui.codigo ? descodificarDia(ui.codigo, base, MUSCULOS) : null));
+const lleno = computed(() => (s.rutina?.dias.length || 0) >= 7);
+const enlace = computed(() => (dia.value ? location.origin + location.pathname + '#dia=' + codificarDia(dia.value, E, base, s.user.nombre) : ''));
+const puedeCompartir = !!navigator.share;
+async function copiarEnlace() { try { await navigator.clipboard.writeText(enlace.value); cerrarHoja(); avisar('Enlace copiado. Pégalo donde quieras.'); } catch { avisar('No he podido copiarlo. Mantén pulsado el enlace para copiarlo.'); } }
+async function compartir() {
+  try { await navigator.share({ title: dia.value.nombre, text: `Te paso mi día de ${dia.value.nombre.toLowerCase()} para que lo añadas a tu rutina:`, url: enlace.value }); cerrarHoja(); } catch (e) { if (e.name !== 'AbortError') copiarEnlace(); }
+}
+// Lo recibido se guarda en el móvil hasta que se añade o se cierra, por si antes hay que entrar con Google
+const PENDIENTE = 'dia-recibido';
+function recordar(c) { ui.codigo = c; try { c ? localStorage.setItem(PENDIENTE, c) : localStorage.removeItem(PENDIENTE); } catch { /* sin almacenamiento */ } }
+function abrirRecibido() { if (!ui.codigo) return; if (recibido.value) abrir('recibido'); else { recordar(''); avisar('El enlace está incompleto. Pide que te lo envíen otra vez.'); } }
+function mirarEnlace() {
+  const c = location.hash.match(/^#dia=([\w-]+)/)?.[1];
+  if (c) { history.replaceState(null, '', location.pathname + location.search); recordar(c); } else if (!ui.codigo) { try { ui.codigo = localStorage.getItem(PENDIENTE) || ''; } catch { /* sin almacenamiento */ } }
+  if (c && estado.fase === 'lista') abrirRecibido();
+}
+addEventListener('hashchange', mirarEnlace); mirarEnlace();
+function anadirRecibido() {
+  const r = recibido.value; if (!r || lleno.value) return;
+  const ej = r.ej.map(({ e, propio, reps }) => {
+    let id = e.id;
+    if (propio) {
+      const ya = s.propios.find((p) => p.m === e.m && limpio(p.n) === limpio(e.n)); id = ya?.id;
+      if (!id) { id = 'p' + uid(); s.propios.push({ id, n: e.n, en: 'Ejercicio propio', m: e.m, eq: 'Propio', pasos: [], u: 'reps' }); }
+    }
+    const kg = kgInicial(id); return { x: id, sets: reps.map((q) => ({ kg, reps: q })) };
+  });
+  s.rutina ||= { nombre: 'Mi rutina', dias: [] };
+  s.rutina.dias.push({ id: uid(), nombre: r.nombre, zonas: r.zonas, ej }); s.diaSel = s.rutina.dias.length - 1;
+  recordar(''); ir('rutina'); avisar(r.nombre + ', añadido a tu rutina');
+}
+
+// La pestaña del día elegido siempre a la vista
+watch(() => [s.diaSel, s.vista], () => nextTick(() => { const b = pantalla.value?.querySelector('.tabs [aria-pressed=true]'); if (b) b.parentElement.scrollLeft = b.offsetLeft - 20; }), { flush: 'post' });
 
 /* Entreno */
 function anterior(id) { for (let i = ordenados.value.length - 1; i >= 0; i--) { const e = ordenados.value[i].ej.find((x) => x.x === id); if (e) return { f: ordenados.value[i].f, sets: e.sets }; } return null; }
@@ -164,7 +218,7 @@ watch(grafico, (n, a) => { if (a) ro.unobserve(a); if (n) ro.observe(n); }, { fl
 
 
 // Al entrar con otra cuenta se empieza de cero en pantalla; quien no tiene rutina va directo a crearla
-watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja: null, toast: null, edita: null, resumen: null, nuevo: null }); ir(s.rutina ? 'hoy' : 'crear'); } });
+watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja: null, toast: null, edita: null, resumen: null, nuevo: null }); ir(s.rutina ? 'hoy' : 'crear'); abrirRecibido(); } });
 </script>
 
 <template>
@@ -184,8 +238,8 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
         <g><rect x="322" y="140" width="30" height="144" rx="12" fill="#d9f57c"/><path d="M340 140a12 12 0 0 1 12 12v120a12 12 0 0 1-12 12z" fill="#b5d550"/><rect x="294" y="164" width="22" height="96" rx="9" fill="#a99ff5"/><path d="M307 164a9 9 0 0 1 9 9v78a9 9 0 0 1-9 9z" fill="#8a7de6"/><rect x="276" y="196" width="12" height="32" rx="4" fill="#fff"/></g>
         <ellipse cx="195" cy="292" rx="180" ry="10" fill="#0d0d0f"/>
       </svg>
-      <h2>Monta tu rutina y mira cómo subes</h2>
-      <p>Elige tus días, pon tus ejercicios y apunta cada serie.</p>
+      <h2>{{ recibido ? (recibido.de || 'Alguien') + ' te comparte un día' : 'Monta tu rutina y mira cómo subes' }}</h2>
+      <p>{{ recibido ? 'Entra con Google para ver «' + recibido.nombre + '» y añadirlo a tu rutina.' : 'Elige tus días, pon tus ejercicios y apunta cada serie.' }}</p>
       <button class="b blanco" type="button" :disabled="ui.entrando" @click="google()"><svg viewBox="0 0 24 24" class="g" aria-hidden="true"><path fill="#4285F4" d="M22 12.2c0-.7-.1-1.400-.2-2H12v3.900h5.600a4.800 4.800 0 0 1-2 3.100v2.600h3.300c2-1.800 3.100-4.500 3.100-7.600z"/><path fill="#34A853" d="M12 22c2.700 0 5-.9 6.800-2.400l-3.300-2.600c-.9.600-2.100 1-3.500 1a6 6 0 0 1-5.700-4.200H2.900v2.600A10 10 0 0 0 12 22z"/><path fill="#FBBC05" d="M6.300 13.800a6 6 0 0 1 0-3.700V7.500H2.900a10 10 0 0 0 0 9z"/><path fill="#EA4335" d="M12 6c1.500 0 2.800.5 3.900 1.500l2.900-2.900A10 10 0 0 0 2.900 7.500l3.400 2.600A6 6 0 0 1 12 6z"/></svg>{{ ui.entrando ? 'Entrando…' : 'Continuar con Google' }}</button>
       <p v-if="ui.error" class="error" role="alert">{{ ui.error }}</p>
     </section>
@@ -217,7 +271,7 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
           <label class="campo">Nombre del día<input id="n-dia" v-model="nd.nombre" :placeholder="nombreDia(nd, ui.nuevo.paso - 1)" maxlength="40"></label>
           <div v-for="z in nd.zonas" :key="z" class="grupo">
             <div class="fila"><h3>{{ z }}</h3><span class="peq">{{ nd.ej.filter(id => E(id).m === z).length }} {{ nd.ej.filter(id => E(id).m === z).length === 1 ? 'elegido' : 'elegidos' }}</span></div>
-            <div v-for="e in deZona(z)" :key="e.id" class="item" :class="{ puesto: nd.ej.includes(e.id) }"><button class="ver" type="button" :aria-label="'Ver ' + e.n" @click="verFicha(e.id)"><Foto :e="e" :k="1"/><span class="tx"><b>{{ e.n }}</b><small>{{ e.eq }}</small></span></button><button class="pon" type="button" :aria-pressed="nd.ej.includes(e.id)" :aria-label="'Añadir ' + e.n" @click="ponerEj(e.id)"><Ic :n="nd.ej.includes(e.id) ? 'ok' : 'mas'"/></button></div>
+            <div v-for="e in deZona(z)" :key="e.id" class="item" :class="{ puesto: nd.ej.includes(e.id) }"><button class="ver" type="button" :aria-label="'Ver ' + e.n" @click="verFicha(e.id)"><Foto :e="e"/><span class="tx"><b>{{ e.n }}</b><small>{{ e.eq }}</small></span></button><button class="pon" type="button" :aria-pressed="nd.ej.includes(e.id)" :aria-label="'Añadir ' + e.n" @click="ponerEj(e.id)"><Ic :n="nd.ej.includes(e.id) ? 'ok' : 'mas'"/></button></div>
           </div>
           <button class="anade" type="button" @click="ui.propio.m = nd.zonas[0]; abrir('propio')"><Ic n="mas"/>Crear ejercicio propio</button>
         </template>
@@ -234,7 +288,7 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
         <template v-if="s.rutina && diaHoy">
           <h2>{{ s.vivo ? 'Entreno en marcha' : (hechoHoy ? 'Lo próximo, ' : 'Te toca ') + diaHoy.nombre.toLowerCase() }}</h2>
           <article class="toca">
-            <Foto v-if="diaHoy.ej.length" :e="E(s.vivo ? act.x : diaHoy.ej[0].x)" :k="1"/>
+            <Foto v-if="diaHoy.ej.length" :e="E(s.vivo ? act.x : diaHoy.ej[0].x)"/>
             <div><span class="tag lima">{{ s.vivo ? 'En marcha' : 'Día ' + (s.rutina.dias.indexOf(diaHoy) + 1) + ' de ' + s.rutina.dias.length }}</span><h3>{{ s.vivo ? s.vivo.nombre : diaHoy.nombre }}</h3><p>{{ s.vivo ? avance + ' % completado' : cuantos(diaHoy) + ' · ' + numSeries(diaHoy) + ' series' }}</p></div>
             <div v-if="s.vivo" class="prog"><i :style="{ width: avance + '%' }"></i></div>
             <button class="b negro" type="button" @click="empezar(diaHoy)">{{ s.vivo ? 'Continuar' : 'Empezar entreno' }}</button>
@@ -243,8 +297,11 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
         <template v-else><h2>Aún no tienes rutina</h2><article class="toca vacia"><p>Elige cuántos días entrenas y la montamos en un minuto.</p><button class="b negro" type="button" @click="ir('crear')">Crear mi rutina</button></article></template>
       </div>
       <div class="cuerpo">
-        <div class="fila"><h3>Esta semana</h3><span class="peq">{{ deEstaSemana }} {{ deEstaSemana === 1 ? 'entreno' : 'entrenos' }}</span></div>
-        <ol class="semana"><li v-for="d in semana" :key="d.n" :class="{ hecho: d.hecho, es: d.hoy }"><span>{{ d.l }}</span><b><Ic v-if="d.hecho" n="ok"/><template v-else>{{ d.n }}</template></b><em class="sr">{{ d.nombre }}{{ d.hecho ? ', entrenado' : '' }}</em></li></ol>
+        <div v-if="!s.rutina && !s.logs.length" class="falta"><span aria-hidden="true">🏋️</span><h3>Falta crear tu rutina</h3><p class="sub">Cuando la tengas, aquí verás tu semana, tus récords y tu progreso.</p></div>
+        <template v-else>
+          <div class="fila"><h3>Esta semana</h3><button class="enlace" type="button" @click="calendario()">Ver calendario</button></div>
+          <ol class="semana"><li v-for="d in semana" :key="d.n" :class="{ hecho: d.hecho, es: d.hoy }"><span>{{ d.l }}</span><b><Ic v-if="d.hecho" n="ok"/><template v-else>{{ d.n }}</template></b><em class="sr">{{ d.nombre }}{{ d.hecho ? ', entrenado' : '' }}</em></li></ol>
+        </template>
         <button v-if="record" class="record" type="button" @click="s.exSel = record.x; ir('progreso')"><span class="copa"><Ic n="copa"/></span><span><small>Último récord, {{ corta(record.f) }}</small>{{ E(record.x).n }}</span><b>{{ num(record.kg) }} <small>kg</small></b></button>
         <div v-if="s.logs.length" class="dosT">
           <article><p>Entrenos</p><b>{{ ultimos30.n }}</b><small>últimos 30 días</small></article>
@@ -262,20 +319,20 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
       <template v-if="s.rutina">
         <div class="fila arr"><input id="rutina-nombre" v-model="s.rutina.nombre" class="titulo" aria-label="Nombre de la rutina" maxlength="40"><button class="b mini lila" type="button" @click="ir('crear')">Nueva</button></div>
         <div class="tabs" role="group" aria-label="Días de la rutina"><button v-for="(d, i) in s.rutina.dias" :key="d.id" type="button" :aria-pressed="d === dia" @click="s.diaSel = i"><small>Día {{ i + 1 }}</small>{{ d.nombre }}</button><button v-if="s.rutina.dias.length < 7" class="mas" type="button" aria-label="Añadir día" @click="nuevoDia()"><Ic n="mas"/></button></div>
-        <div class="fila"><div><h2>{{ dia.nombre }}</h2><p class="sub">{{ cuantos(dia) }} · {{ numSeries(dia) }} series</p></div><button class="redondo" type="button" aria-label="Editar este día" @click="abrir('dia')"><Ic n="lapiz"/></button></div>
-        <button v-for="(e, i) in dia.ej" :key="i + e.x" class="item ej" type="button" @click="editar(e)"><Foto :e="E(e.x)" :k="1"/><span class="tx"><b>{{ E(e.x).n }}</b><span class="datos"><i>{{ objetivo(e) }}</i><i class="k">{{ carga(e) }}</i></span></span><Ic n="sigue"/></button>
+        <div class="fila"><div><h2>{{ dia.nombre }}</h2><p class="sub">{{ cuantos(dia) }} · {{ numSeries(dia) }} series</p></div><span class="accion"><button v-if="dia.ej.length" class="redondo" type="button" aria-label="Compartir este día" @click="abrir('compartir')"><Ic n="compartir"/></button><button class="redondo" type="button" aria-label="Editar este día" @click="abrir('dia')"><Ic n="lapiz"/></button></span></div>
+        <button v-for="(e, i) in dia.ej" :key="i + e.x" class="item ej" type="button" @click="editar(e)"><Foto :e="E(e.x)"/><span class="tx"><b>{{ E(e.x).n }}</b><span class="datos"><i>{{ objetivo(e) }}</i><i class="k">{{ carga(e) }}</i></span></span><Ic n="sigue"/></button>
         <button class="anade" type="button" @click="abrirPicker()"><Ic n="mas"/>Añadir ejercicio</button>
         <button v-if="dia.ej.length" class="b negro" type="button" @click="empezar(dia)">{{ s.vivo ? 'Continuar entreno en marcha' : 'Entrenar este día' }}</button>
       </template>
-      <div v-else class="nada"><h2>Tu rutina empieza aquí</h2><p>Di cuántos días entrenas y reparte los ejercicios.</p><button class="b lima" type="button" @click="ir('crear')">Crear rutina</button></div>
+      <div v-else class="nada"><span class="emo" aria-hidden="true">📝</span><h2>Aún no tienes rutina</h2><p>Di cuántos días entrenas y reparte los ejercicios.</p><button class="b lima" type="button" @click="ir('crear')">Crear rutina</button></div>
     </section>
 
     <!-- ENTRENO -->
     <section v-else-if="s.vista === 'entreno' && s.vivo" class="hojaBlanca ent">
       <header class="barra"><button class="redondo" type="button" aria-label="Volver sin terminar" @click="ir('hoy')"><Ic n="atras"/></button><p><b>{{ s.vivo.nombre }}</b><span class="num">{{ avance }} % hecho</span></p><button class="b mini negro" type="button" @click="abrir('fin')">Terminar</button></header>
       <div class="prog"><i :style="{ width: avance + '%' }"></i></div>
-      <div class="tira"><button v-for="(e, i) in s.vivo.ej" :key="i" type="button" :aria-pressed="i === s.vivo.i" :aria-label="E(e.x).n" :class="{ lista: hechas(e) === e.sets.length }" @click="s.vivo.i = i"><Foto :e="E(e.x)"/><span><Ic v-if="hechas(e) === e.sets.length" n="ok"/><template v-else>{{ hechas(e) }}/{{ e.sets.length }}</template></span></button></div>
-      <button class="grande" type="button" :aria-label="'Ver cómo se hace ' + E(act.x).n" @click="verFicha(act.x)"><Foto :key="act.x" :e="E(act.x)" mueve/><span class="tag"><Ic n="info"/>Cómo se hace</span></button>
+      <div class="tira"><button v-for="(e, i) in s.vivo.ej" :key="i" type="button" :aria-pressed="i === s.vivo.i" :aria-label="E(e.x).n" :class="{ lista: hechas(e) === e.sets.length }" @click="s.vivo.i = i"><Foto :e="E(e.x)" fija/><span><Ic v-if="hechas(e) === e.sets.length" n="ok"/><template v-else>{{ hechas(e) }}/{{ e.sets.length }}</template></span></button></div>
+      <button class="grande" type="button" :aria-label="'Ver cómo se hace ' + E(act.x).n" @click="verFicha(act.x)"><Foto :key="act.x" :e="E(act.x)"/><span class="tag"><Ic n="info"/>Cómo se hace</span></button>
       <h2>{{ E(act.x).n }}</h2>
       <p v-if="anterior(act.x)" class="sub">Última vez, {{ corta(anterior(act.x).f) }}: {{ anterior(act.x).sets.map(q => (q[0] ? num(q[0], 2) + '×' : '') + q[1]).join(', ') }}</p>
       <p v-else class="sub">Primera vez que lo haces.</p>
@@ -291,7 +348,7 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
     <section v-else-if="s.vista === 'progreso'" class="hojaBlanca prg">
       <h2>Tu progreso</h2>
       <template v-if="exSel">
-        <button class="elige" type="button" @click="abrir('cual')"><Foto :e="E(exSel)" :k="1"/><span class="tx"><small>Ejercicio</small><b>{{ E(exSel).n }}</b></span><span class="cambia">Cambiar</span></button>
+        <button class="elige" type="button" @click="abrir('cual')"><Foto :e="E(exSel)"/><span class="tx"><small>Ejercicio</small><b>{{ E(exSel).n }}</b></span><span class="cambia">Cambiar</span></button>
         <div v-if="!sinPeso" class="seg" role="group" aria-label="Qué medir"><button v-for="m in METRICAS" :key="m[0]" type="button" :aria-pressed="ui.metrica === m[0]" @click="ui.metrica = m[0]">{{ m[1] }}</button></div>
         <div v-if="cambio" class="cifra"><div><b>{{ num(cambio.v) }} <small>{{ unidad }}</small></b><p>en tu último entreno</p></div><span class="tag" :class="cambio.dif >= 0 ? 'lima' : 'lila'">{{ cambio.dif > 0 ? '+' : '' }}{{ num(cambio.dif) }} {{ unidad }}{{ cambio.pct ? ' (' + (cambio.pct > 0 ? '+' : '') + cambio.pct + ' %)' : '' }}</span></div>
         <div class="chips"><button v-for="r in [['mes','1 mes'],['tres','3 meses'],['todo','Todo']]" :key="r[0]" type="button" :aria-pressed="ui.rango === r[0]" @click="ui.rango = r[0]">{{ r[1] }}</button></div>
@@ -307,12 +364,12 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
           <p v-else class="peq">No hay entrenos de este ejercicio en este periodo.</p>
           <p v-if="sel" class="lee"><b>{{ num(sel.v) }} {{ unidad }}</b> el {{ corta(sel.f) }}</p>
         </div>
-        <h3>Días entrenados por semana</h3>
+        <div class="fila"><h3>Días entrenados por semana</h3><button class="enlace" type="button" @click="calendario()">Ver calendario</button></div>
         <div class="barras"><div v-for="w in semanas" :key="w.k" :class="{ ya: w.ya }"><b>{{ w.n }}</b><span><i :style="{ height: Math.min(100, 100 * w.n / w.max) + '%' }"></i></span><small>{{ w.ya ? 'Esta' : corta(w.k) }}</small></div></div>
         <h3>Historial de {{ E(exSel).n.toLowerCase() }}</h3>
         <ul class="hist"><li v-for="p in [...puntos].reverse().slice(0, 8)" :key="p.f"><time>{{ corta(p.f) }}</time><span>{{ seriesTxt(p.sets) }}</span></li></ul>
       </template>
-      <div v-else class="nada"><p>Cuando termines tu primer entreno verás aquí cómo evoluciona cada ejercicio.</p><button class="b lima" type="button" @click="s.rutina ? ir('hoy') : ir('crear')">{{ s.rutina ? 'Ir al entreno de hoy' : 'Crear rutina' }}</button></div>
+      <div v-else class="nada"><span class="emo" aria-hidden="true">📈</span><p>Cuando termines tu primer entreno verás aquí cómo evoluciona cada ejercicio.</p><button class="b lima" type="button" @click="s.rutina ? ir('hoy') : ir('crear')">{{ s.rutina ? 'Ir al entreno de hoy' : 'Crear rutina' }}</button></div>
     </section>
 
     <!-- PERFIL -->
@@ -346,7 +403,7 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
         <label class="busca"><Ic n="lupa"/><input id="buscar" v-model="ui.buscar" type="search" placeholder="Busca en español o inglés" aria-label="Buscar ejercicio"></label>
         <div class="chips corre"><button v-for="m in [...(zonasDe(dia).length ? ['De este día'] : []), 'Todos', ...MUSCULOS]" :key="m" type="button" :aria-pressed="ui.filtro === m" @click="ui.filtro = m">{{ m }}</button></div>
         <div class="lista">
-          <div v-for="e in lista" :key="e.id" class="item"><button class="ver" type="button" :aria-label="'Ver ' + e.n" @click="verFicha(e.id)"><Foto :e="e" :k="1"/><span class="tx"><b>{{ e.n }}</b><small>{{ e.m }} · {{ e.eq }}</small></span></button><button class="pon" type="button" :aria-pressed="ui.elegidos.includes(e.id)" :aria-label="'Elegir ' + e.n" @click="marcar(e.id)"><Ic :n="ui.elegidos.includes(e.id) ? 'ok' : 'mas'"/></button></div>
+          <div v-for="e in lista" :key="e.id" class="item"><button class="ver" type="button" :aria-label="'Ver ' + e.n" @click="verFicha(e.id)"><Foto :e="e"/><span class="tx"><b>{{ e.n }}</b><small>{{ e.m }} · {{ e.eq }}</small></span></button><button class="pon" type="button" :aria-pressed="ui.elegidos.includes(e.id)" :aria-label="'Elegir ' + e.n" @click="marcar(e.id)"><Ic :n="ui.elegidos.includes(e.id) ? 'ok' : 'mas'"/></button></div>
           <p v-if="!lista.length" class="peq">Nada con ese nombre. Puedes crearlo tú.</p>
           <button class="anade" type="button" @click="ui.propio.n = ui.buscar; ui.hoja = 'propio'"><Ic n="mas"/>Crear ejercicio propio</button>
         </div>
@@ -354,7 +411,7 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
       </template>
 
       <template v-else-if="ui.hoja === 'ficha'">
-        <Foto :e="E(ui.ficha)" mueve/>
+        <Foto :e="E(ui.ficha)"/>
         <h2>{{ E(ui.ficha).n }}</h2><p class="sub">{{ E(ui.ficha).en }}</p>
         <p class="tags"><span class="tag lila">{{ E(ui.ficha).m }}</span><span class="tag gris">{{ E(ui.ficha).eq }}</span></p>
         <ol v-if="E(ui.ficha).pasos.length" class="como"><li v-for="p in E(ui.ficha).pasos" :key="p">{{ p }}</li></ol>
@@ -369,7 +426,7 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
       </template>
 
       <template v-else-if="ui.hoja === 'editar' && ui.edita">
-        <button class="mini-ficha" type="button" @click="verFicha(ui.edita.x)"><Foto :e="E(ui.edita.x)" :k="1"/><span class="tx"><h2>{{ E(ui.edita.x).n }}</h2><small>Ver cómo se hace</small></span></button>
+        <button class="mini-ficha" type="button" @click="verFicha(ui.edita.x)"><Foto :e="E(ui.edita.x)"/><span class="tx"><h2>{{ E(ui.edita.x).n }}</h2><small>Ver cómo se hace</small></span></button>
         <div class="series"><div class="cab"><span>Serie</span><span>Kg</span><span>{{ E(ui.edita.x).u === 's' ? 'Segundos' : 'Reps' }}</span><span></span></div>
           <div v-for="(q, i) in ui.edita.sets" :key="i" class="serie"><b>{{ i + 1 }}</b><Paso :model-value="q.kg" @update:model-value="ponerKg(ui.edita.sets, i, $event)" :paso="2.5" :nombre="'kilos, serie ' + (i + 1)" :id="'ek' + i"/><Paso v-model="q.reps" :min="1" :paso="E(ui.edita.x).u === 's' ? 5 : 1" :nombre="'repeticiones, serie ' + (i + 1)" :id="'er' + i"/><button class="check quita" type="button" :disabled="ui.edita.sets.length === 1" :aria-label="'Quitar serie ' + (i + 1)" @click="menosSerie(i)"><Ic n="cerrar"/></button></div>
         </div>
@@ -386,9 +443,32 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
         <button v-if="s.rutina.dias.length > 1" class="enlace" type="button" @click="borrarDia()">Borrar este día</button>
       </template>
 
+      <template v-else-if="ui.hoja === 'calendario'">
+        <h2>Días entrenados</h2>
+        <div class="mes"><button class="redondo" type="button" aria-label="Mes anterior" :disabled="ui.mes <= primerMes" @click="moverMes(-1)"><Ic n="atras"/></button><p aria-live="polite"><b>{{ mes.titulo }}</b><small>{{ mes.total }} {{ mes.total === 1 ? 'día entrenado' : 'días entrenados' }}</small></p><button class="redondo" type="button" aria-label="Mes siguiente" :disabled="ui.mes >= hoyK.slice(0, 7)" @click="moverMes(1)"><Ic n="sigue"/></button></div>
+        <div class="cal"><span v-for="l in LETRA" :key="l" aria-hidden="true">{{ l }}</span><i v-for="h in mes.hueco" :key="'h' + h"></i><button v-for="d in mes.dias" :key="d.k" type="button" :class="{ hecho: d.hecho, es: d.hoy }" :disabled="!d.hecho" :aria-pressed="ui.diaCal === d.k" :aria-label="d.txt + (d.hecho ? ', entrenado' : '')" @click="ui.diaCal = d.k">{{ d.n }}</button></div>
+        <div v-if="ui.diaCal" class="diaCal"><template v-for="l in porDia[ui.diaCal]" :key="l.id"><div><small>{{ largo(l.f, { weekday: 'long', day: 'numeric', month: 'long' }) }}</small><h3>{{ l.dia }}</h3></div><ul><li v-for="(e, i) in l.ej" :key="i"><button type="button" :aria-label="'Ver ' + E(e.x).n" @click="verFicha(e.x)"><Foto :e="E(e.x)"/><span class="tx"><b>{{ E(e.x).n }}</b><small>{{ hechoEn(e) }}</small></span></button></li></ul></template></div>
+        <p v-else class="peq">{{ s.logs.length ? 'Este mes no hay entrenos.' : 'Cuando termines un entreno, su día aparecerá marcado aquí.' }}</p>
+      </template>
+
+      <template v-else-if="ui.hoja === 'compartir'">
+        <h2>Compartir {{ dia.nombre.toLowerCase() }}</h2>
+        <p class="sub">Quien abra el enlace podrá añadir este día a su rutina. Lleva tu nombre, los ejercicios y las repeticiones, pero no tus kilos.</p>
+        <button v-if="puedeCompartir" class="b lima" type="button" @click="compartir()"><Ic n="compartir"/>Enviar enlace</button>
+        <button class="b" :class="puedeCompartir ? 'gris' : 'lima'" type="button" @click="copiarEnlace()">Copiar enlace</button>
+        <input class="enlaceTxt" readonly aria-label="Enlace para compartir" :value="enlace" @focus="$event.target.select()">
+      </template>
+
+      <template v-else-if="ui.hoja === 'recibido' && recibido">
+        <div class="deQuien"><small>{{ recibido.de ? recibido.de + ' te comparte' : 'Te comparten' }}</small><h2>{{ recibido.nombre }}</h2></div>
+        <div class="diaCal"><ul><li v-for="(q, i) in recibido.ej" :key="i"><Foto :e="q.e"/><span class="tx"><b>{{ q.e.n }}</b><small>{{ repsTxt(q.reps, q.e.u || 'reps') }}</small></span></li></ul></div>
+        <p class="sub fin">{{ lleno ? 'Tu rutina ya tiene 7 días, que es el máximo. Borra uno y vuelve a abrir el enlace.' : s.rutina ? 'Se añade como un día más. Tu rutina no cambia en lo demás y los kilos los pones tú.' : 'Será el primer día de tu rutina. Los kilos los pones tú.' }}</p>
+        <button v-if="!lleno" class="b lima" type="button" @click="anadirRecibido()">Añadir a mi rutina</button><button class="enlace" type="button" @click="cerrarHoja()">{{ lleno ? 'Cerrar' : 'Ahora no' }}</button>
+      </template>
+
       <template v-else-if="ui.hoja === 'cual'">
         <h2>Elige un ejercicio</h2>
-        <div class="lista"><button v-for="id in conDatos" :key="id" class="item" type="button" :aria-pressed="id === exSel" @click="s.exSel = id; cerrarHoja()"><Foto :e="E(id)" :k="1"/><span class="tx"><b>{{ E(id).n }}</b><small>{{ E(id).m }}</small></span><Ic v-if="id === exSel" n="ok"/></button></div>
+        <div class="lista"><button v-for="id in conDatos" :key="id" class="item" type="button" :aria-pressed="id === exSel" @click="s.exSel = id; cerrarHoja()"><Foto :e="E(id)"/><span class="tx"><b>{{ E(id).n }}</b><small>{{ E(id).m }}</small></span><Ic v-if="id === exSel" n="ok"/></button></div>
       </template>
 
       <template v-else-if="ui.hoja === 'fin'">

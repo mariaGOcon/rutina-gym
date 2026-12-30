@@ -1,17 +1,26 @@
 import { reactive, watch } from 'vue';
 import { onAuthStateChanged } from 'firebase/auth';
-import { collection, doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { collection, doc, onSnapshot, setDoc, writeBatch } from 'firebase/firestore';
 import { auth, db } from './firebase.js';
 
 /*
-  users/{uid}                nombre, rutina y ejercicios propios
-  users/{uid}/entrenos/{id}  un documento por entreno terminado
+  users/{uid}                 nombre, rutina y ejercicios propios
+  users/{uid}/entrenos/{mes}  un documento por mes (2026-12), con sus entrenos dentro: { entrenos: { id: entreno } }
   El entreno a medias se queda en el móvil (localStorage) hasta que se termina.
 */
 const copia = (v) => JSON.parse(JSON.stringify(v ?? null));
 // Firestore no admite listas dentro de listas: [[60, 12]] se guarda como [{ kg: 60, reps: 12 }]
 const aNube = ({ id, ...l }) => ({ ...l, ej: l.ej.map((e) => ({ x: e.x, sets: e.sets.map(([kg, reps]) => ({ kg, reps })) })) });
 const deNube = (id, l) => ({ ...l, id, ej: l.ej.map((e) => ({ x: e.x, sets: e.sets.map((q) => [q.kg, q.reps]) })) });
+const mesDe = (f) => f.slice(0, 7);
+const esMes = (id) => /^\d{4}-\d{2}$/.test(id);
+// Saca los entrenos de los documentos. Los de la primera versión de la app eran un documento cada uno
+function entrenosDe(docs) {
+  const m = new Map();
+  docs.forEach((d) => { if (!esMes(d.id)) m.set(d.id, deNube(d.id, d.data())); });
+  docs.forEach((d) => { if (esMes(d.id)) Object.entries(d.data().entrenos || {}).forEach(([id, l]) => m.set(id, deNube(id, l))); });
+  return [...m.values()];
+}
 const claveVivo = (uid) => 'entreno-' + uid;
 
 export function usarDatos() {
@@ -31,7 +40,18 @@ export function usarDatos() {
     guardado = txt;
     return setDoc(doc(db, 'users', uid), f).catch(fallo);
   }
-  function guardarEntreno(l) { const c = copia(l); setDoc(doc(db, 'users', uid, 'entrenos', c.id), aNube(c)).catch(fallo); }
+  // merge: añade el entreno al mes sin tocar los demás, también si se guarda sin conexión
+  function guardarEntreno(l) { const c = copia(l); setDoc(doc(db, 'users', uid, 'entrenos', mesDe(c.f)), { entrenos: { [c.id]: aNube(c) } }, { merge: true }).catch(fallo); }
+  // Pasa los entrenos sueltos de la primera versión a su mes. Copia y borrado van juntos: o se hace todo o nada
+  function agruparPorMes(docs) {
+    const sueltos = docs.filter((d) => !esMes(d.id)), col = collection(db, 'users', uid, 'entrenos');
+    for (let i = 0; i < sueltos.length; i += 200) {
+      const lote = writeBatch(db), meses = {};
+      sueltos.slice(i, i + 200).forEach((d) => { const l = d.data(); (meses[mesDe(l.f)] ||= {})[d.id] = l; lote.delete(d.ref); });
+      Object.entries(meses).forEach(([mes, entrenos]) => lote.set(doc(col, mes), { entrenos }, { merge: true }));
+      lote.commit().catch(() => { /* se intenta otra vez al volver a abrir */ });
+    }
+  }
 
   function dejar() { clearTimeout(reloj); reloj = 0; soltar.forEach((f) => f()); soltar = []; }
 
@@ -40,7 +60,7 @@ export function usarDatos() {
     let vivo = null;
     try { vivo = JSON.parse(localStorage.getItem(claveVivo(uid))); } catch { /* sin almacenamiento */ }
     Object.assign(s, { user: { nombre: (u.displayName || '').split(' ')[0], email: u.email || '' }, rutina: null, logs: [], propios: [], vivo, diaSel: 0, exSel: null });
-    let hayFicha = false, hayEntrenos = false;
+    let hayFicha = false, hayEntrenos = false, agrupado = false;
     const listo = () => { if (hayFicha && hayEntrenos && estado.fase !== 'lista') { estado.fase = 'lista'; guardarYa(); } };
 
     const espera = setTimeout(() => { if (estado.fase === 'cargando') fallo({}); }, 12000);
@@ -58,7 +78,8 @@ export function usarDatos() {
     }, fallo));
     soltar.push(onSnapshot(collection(db, 'users', uid, 'entrenos'), { includeMetadataChanges: true }, (q) => {
       if (q.empty && q.metadata.fromCache && navigator.onLine) return;
-      if (!hayEntrenos || q.docChanges().length) s.logs = q.docs.map((d) => deNube(d.id, d.data()));
+      if (!hayEntrenos || q.docChanges().length) s.logs = entrenosDe(q.docs);
+      if (!agrupado && !q.metadata.fromCache) { agrupado = true; agruparPorMes(q.docs); }
       hayEntrenos = true; listo();
     }, fallo));
   }
