@@ -7,6 +7,7 @@ import { EJERCICIOS, MUSCULOS } from './ejercicios.js';
 import { DIAS, LETRA, uid, clave, fecha, suma, lunesDe, num, corta, nombreZonas } from './util.js';
 import { entrarConGoogle, cerrarSesion, mensajeDeAcceso } from './firebase.js';
 import { usarDatos } from './datos.js';
+import { TEMAS, tema, ponerTema } from './tema.js';
 import { codificarDia, descodificarDia } from './compartir.js';
 
 const base = Object.fromEntries(EJERCICIOS.map((e) => [e.id, e]));
@@ -384,6 +385,7 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
     <section v-else-if="s.vista === 'perfil'" class="hojaBlanca per">
       <div class="quien"><span class="avatar">{{ (s.user.nombre || '?')[0] }}</span><div><h2>{{ s.user.nombre }}</h2><p class="sub">{{ s.user.email }}</p></div></div>
       <label class="campo">Nombre<input id="p-nombre" v-model="s.user.nombre" maxlength="30"></label>
+      <div class="aspecto"><span>Aspecto</span><div class="seg" role="group" aria-label="Aspecto"><button v-for="t in TEMAS" :key="t[0]" type="button" :aria-pressed="tema === t[0]" @click="ponerTema(t[0])">{{ t[1] }}</button></div></div>
       <button class="linea" type="button" @click="ir('crear')">Crear una rutina nueva<Ic n="sigue"/></button>
       <button class="linea" type="button" @click="abrir('propio')">Añadir un ejercicio propio<Ic n="sigue"/></button>
       <button class="linea" type="button" @click="salir()">Cerrar sesión<Ic n="sigue"/></button>
