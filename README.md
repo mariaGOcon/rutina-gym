@@ -7,7 +7,7 @@ Vue 3 + Vite, acceso con Google (Firebase Authentication), datos en Cloud Firest
 ## Poner en marcha
 
 1. Copia el bloque `firebaseConfig` de la consola de Firebase en `src/firebase-config.js`.
-2. En Firebase: activa **Google** en Authentication, añade `tu-usuario.github.io` en Authorized domains y publica las reglas de `firestore.rules`.
+2. En Firebase: activa **Google** en Authentication, añade `tu-usuario.github.io` en Authorized domains y publica las reglas de `firestore.rules`. Cada vez que cambie ese archivo hay que volver a publicarlas.
 3. En GitHub: Settings > Pages > Source: **GitHub Actions**. Cada cambio en `main` se publica solo.
 
 ## Trabajar en local
@@ -23,6 +23,16 @@ Para probar sin tocar los datos reales, arranca los emuladores (necesitan Java) 
 npx firebase-tools emulators:start --project demo-rutina
 VITE_EMULADOR=si npm run dev
 ```
+
+## Qué se guarda en Firestore
+
+| Dónde | Qué | Quién lo ve |
+|---|---|---|
+| `users/{uid}` | Nombre, rutina y ejercicios propios | Solo tú |
+| `users/{uid}/entrenos/{mes}` | Entrenos y descansos de ese mes | Solo tú |
+| `publico/{uid}` | Nombre, récords y últimos entrenos | Tú y tus amigos |
+| `amistades/{uidA_uidB}` | Quién es amigo de quién | Los dos amigos |
+| `invitaciones/{codigo}` | Enlaces para invitar, valen 7 días | Quien tenga el enlace |
 
 ## Créditos de los ejercicios y las ilustraciones
 

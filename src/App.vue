@@ -7,6 +7,7 @@ import { EJERCICIOS, MUSCULOS } from './ejercicios.js';
 import { DIAS, LETRA, uid, clave, fecha, suma, lunesDe, num, corta, nombreZonas } from './util.js';
 import { entrarConGoogle, cerrarSesion, mensajeDeAcceso } from './firebase.js';
 import { usarDatos } from './datos.js';
+import { usarAmigos } from './amigos.js';
 import { TEMAS, tema, ponerTema } from './tema.js';
 import { codificarDia, descodificarDia } from './compartir.js';
 
@@ -14,8 +15,8 @@ const base = Object.fromEntries(EJERCICIOS.map((e) => [e.id, e]));
 const repsBase = (id) => (base[id]?.u === 's' ? [40, 40, 30] : [12, 10, 10]);
 const lineaDe = (id, kg) => ({ x: id, sets: repsBase(id).map((r) => ({ kg, reps: r })) });
 
-const { s, estado, reintentar, guardarYa, guardarEntreno, guardarDescanso } = usarDatos();
-const ui = reactive({ hoja: null, volver: null, toast: null, buscar: '', filtro: 'Todos', elegidos: [], ficha: null, edita: null, metrica: 'kg', rango: 'todo', punto: null, resumen: null, error: '', entrando: false, propio: { n: '', m: 'Pecho' }, nuevo: null, mes: '', diaCal: null, codigo: '' });
+const { s, estado, reintentar, guardarYa, guardarEntreno, borrarEntreno, guardarDescanso } = usarDatos();
+const ui = reactive({ hoja: null, volver: null, toast: null, buscar: '', filtro: 'Todos', elegidos: [], ficha: null, edita: null, metrica: 'kg', rango: 'todo', punto: null, resumen: null, error: '', entrando: false, propio: { n: '', m: 'Pecho' }, nuevo: null, mes: '', diaCal: null, codigo: '', pasado: null, alPasado: false, amigo: null, exAmigos: 'hip-thrust', ocupado: false, miCodigo: '', falloEnlace: false, invitacion: '', invitado: null });
 const hoy = ref(new Date()), pantalla = ref(null), grafico = ref(null), ancho = ref(320);
 setInterval(() => (hoy.value = new Date()), 60000);
 const hoyK = computed(() => clave(hoy.value));
@@ -30,8 +31,12 @@ function ir(v) {
   nextTick(() => { if (pantalla.value) pantalla.value.scrollTop = 0; });
 }
 addEventListener('keydown', (e) => { if (e.key === 'Escape') cerrarHoja(); });
-function cerrarHoja() { if (ui.hoja === 'recibido') recordar(''); if (ui.hoja === 'ficha' && ui.volver) { ui.hoja = ui.volver; ui.volver = null; } else ui.hoja = null; }
-function abrir(hoja) { ui.volver = null; ui.toast = null; ui.hoja = hoja; }
+function cerrarHoja() {
+  if (ui.alPasado && ['picker', 'propio'].includes(ui.hoja)) { ui.alPasado = false; ui.hoja = 'pasado'; return; }
+  // Cerrar sin querer no pierde lo que llevabas escrito
+  if (ui.hoja === 'pasado' && ui.pasado?.ej) { ui.hoja = null; return avisar('Entreno sin guardar', () => { ui.toast = null; ui.hoja = 'pasado'; }); }
+  if (ui.hoja === 'recibido') recordar(''); if (ui.hoja === 'invitado') { recordarInvitacion(''); ui.invitado = null; } if (ui.hoja === 'ficha' && ui.volver) { ui.hoja = ui.volver; ui.volver = null; } else ui.hoja = null; }
+function abrir(hoja) { ui.volver = null; ui.alPasado = false; ui.toast = null; ui.hoja = hoja; }
 function verFicha(id) { ui.volver = ui.hoja; ui.ficha = id; ui.hoja = 'ficha'; }
 let tt;
 function avisar(txt, deshacer) { clearTimeout(tt); ui.toast = { txt, deshacer }; tt = setTimeout(() => (ui.toast = null), 5000); }
@@ -72,9 +77,11 @@ const carga = (e) => { const k = e.sets.map((q) => q.kg), a = Math.min(...k), b 
 const zonasDe = (d) => (d ? [...new Set([...(d.zonas || []), ...d.ej.map((e) => E(e.x).m)])].filter((z) => MUSCULOS.includes(z)) : []);
 function abrirPicker() { ui.elegidos = []; ui.buscar = ''; ui.filtro = zonasDe(dia.value).length ? 'De este día' : 'Todos'; abrir('picker'); }
 const limpio = (t) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-const lista = computed(() => { const q = limpio(ui.buscar.trim()); return catalogo.value.filter((e) => (ui.filtro === 'Todos' || e.m === ui.filtro || (ui.filtro === 'De este día' && (q || zonasDe(dia.value).includes(e.m)))) && (!q || limpio(e.n + ' ' + e.en + ' ' + e.eq).includes(q))); });
+const lista = computed(() => { const q = limpio(ui.buscar.trim()); return catalogo.value.filter((e) => (ui.filtro === 'Todos' || e.m === ui.filtro || (ui.filtro === 'De este día' && !ui.alPasado && (q || zonasDe(dia.value).includes(e.m)))) && (!q || limpio(e.n + ' ' + e.en + ' ' + e.eq).includes(q))); });
 function marcar(id) { const i = ui.elegidos.indexOf(id); i < 0 ? ui.elegidos.push(id) : ui.elegidos.splice(i, 1); }
-function anadir(ids) { ids.forEach((id) => dia.value.ej.push(lineaDe(id, kgInicial(id)))); ui.volver = null; ui.hoja = null; avisar(ids.length === 1 ? E(ids[0]).n + ' añadido' : ids.length + ' ejercicios añadidos'); }
+function anadir(ids) {
+  if (ui.alPasado) { const a = ui.pasado.ej; ids.forEach((id) => a.push(linPasado(id, lineaDe(id, 0).sets))); ui.pasado.abierto = a.length - ids.length; ui.alPasado = false; ui.volver = null; ui.hoja = 'pasado'; return; }
+  ids.forEach((id) => dia.value.ej.push(lineaDe(id, kgInicial(id)))); ui.volver = null; ui.hoja = null; avisar(ids.length === 1 ? E(ids[0]).n + ' añadido' : ids.length + ' ejercicios añadidos'); }
 function crearPropio() {
   const n = ui.propio.n.trim(); if (!n) return;
   const e = { id: 'p' + uid(), n, en: 'Ejercicio propio', m: ui.propio.m, eq: 'Propio', pasos: [], u: 'reps' };
@@ -105,7 +112,7 @@ const volumen = (l) => l.ej.reduce((t, e) => t + e.sets.reduce((a, [k, r]) => a 
 const del = (desde) => s.logs.filter((l) => l.f >= desde);
 const ultimos30 = computed(() => { const x = del(clave(suma(fecha(hoyK.value), -29))); return { n: x.length, kg: x.reduce((t, l) => t + volumen(l), 0) }; });
 const record = computed(() => { let mejor = {}, r = null; for (const l of ordenados.value) for (const e of l.ej) { const m = Math.max(...e.sets.map((q) => q[0])); if (m && mejor[e.x] && m > mejor[e.x]) { if (!r || l.f > r.f) r = { x: e.x, kg: m, f: l.f, antes: mejor[e.x] }; } if (m > (mejor[e.x] || 0)) mejor[e.x] = m; } return r; });
-const ordenados = computed(() => [...s.logs].sort((a, b) => (a.f < b.f ? -1 : 1)));
+const ordenados = computed(() => [...s.logs].sort((a, b) => (a.f < b.f ? -1 : a.f > b.f ? 1 : 0)));
 
 /* Descansos */
 const descansa = (k) => s.descansos.includes(k) && !s.logs.some((l) => l.f === k);
@@ -117,7 +124,7 @@ function ponerDescanso(k, si) {
 /* Calendario */
 const porDia = computed(() => { const m = {}; ordenados.value.forEach((l) => (m[l.f] ||= []).push(l)); return m; });
 const mesDe = (k) => k.slice(0, 7);
-const primerMes = computed(() => mesDe([ordenados.value[0]?.f || hoyK.value, ...s.descansos].sort()[0]));
+const primerMes = computed(() => mesDe([HACE2, ordenados.value[0]?.f || HACE2, ...s.descansos].sort()[0]));
 const largo = (k, o) => { const t = fecha(k).toLocaleDateString('es-ES', o); return t[0].toUpperCase() + t.slice(1); };
 const mes = computed(() => {
   const p = fecha(ui.mes + '-01'), n = new Date(p.getFullYear(), p.getMonth() + 1, 0).getDate();
@@ -129,6 +136,30 @@ function ponerMes(m) { ui.mes = m; ui.diaCal = [...Object.keys(porDia.value), ..
 function moverMes(n) { const p = fecha(ui.mes + '-01'); ponerMes(mesDe(clave(new Date(p.getFullYear(), p.getMonth() + n, 1)))); }
 function calendario() { ponerMes(mesDe(hoyK.value)); abrir('calendario'); }
 const hechoEn = (e) => { const u = E(e.x).u; return e.sets.some((q) => q[0]) ? Object.entries(e.sets.reduce((o, [k, r]) => (((o[k] ||= []).push(r)), o), {})).map(([k, r]) => num(k, 2) + ' kg × ' + r.join(', ')).join(' · ') : e.sets.map((q) => q[1]).join(', ') + ' ' + u; };
+
+/* Entrenos pasados: los que hiciste antes de usar la app, o uno que olvidaste apuntar */
+const HACE2 = clave(suma(new Date(), -730));
+const fechaMala = computed(() => !ui.pasado?.f || ui.pasado.f > hoyK.value || ui.pasado.f < HACE2);
+function pasado(f) { ui.pasado = { id: null, f: f || clave(suma(fecha(hoyK.value), -1)), did: null, dia: '', ej: null, abierto: 0 }; abrir('pasado'); }
+// Cada ejercicio viene relleno con lo último apuntado o, si no hay nada, con lo de la rutina
+const linPasado = (id, sets) => { const a = anterior(id); return { x: id, sets: a ? a.sets.map(([kg, reps]) => ({ kg, reps })) : sets.map((q) => ({ ...q })) }; };
+function quePasado(d) { Object.assign(ui.pasado, d ? { did: d.id, dia: d.nombre, ej: d.ej.map((e) => linPasado(e.x, e.sets)) } : { did: null, dia: 'Entreno libre', ej: [] }); }
+function corregir(l) { ui.pasado = { id: l.id, f: l.f, did: l.did, dia: l.dia, abierto: 0, ej: l.ej.map((e) => ({ x: e.x, sets: e.sets.map(([kg, reps]) => ({ kg, reps })) })) }; abrir('pasado'); }
+const resumenLin = (e) => (faltanKg(e) ? 'Pon los kilos' : hechoEn({ x: e.x, sets: e.sets.map((q) => [q.kg, q.reps]) }));
+const faltanKg = (e) => !E(e.x).pc && E(e.x).u !== 's' && !e.sets.some((q) => q.kg);
+function pickerPasado() { ui.elegidos = []; ui.buscar = ''; ui.filtro = 'Todos'; abrir('picker'); ui.alPasado = true; }
+function verDia(f) { ui.pasado = null; ui.mes = mesDe(f); ui.diaCal = f; ui.toast = null; ui.hoja = 'calendario'; }
+function guardarPasado() {
+  const mal = ui.pasado.ej.findIndex(faltanKg); if (mal >= 0) { ui.pasado.abierto = mal; ui.pasado.aviso = true; return; }
+  const p = ui.pasado, log = { id: p.id || uid(), f: p.f, did: p.did, dia: p.dia.trim() || 'Entreno libre', ej: p.ej.map((e) => ({ x: e.x, sets: e.sets.map((q) => [q.kg, q.reps]) })) };
+  const i = s.logs.findIndex((l) => l.id === p.id), antes = s.logs[i]?.f; i < 0 ? s.logs.push(log) : s.logs.splice(i, 1, log);
+  guardarEntreno(log, antes);
+  ponerDescanso(log.f, false);
+  // Si es lo último que hiciste de un ejercicio, la rutina empieza con esos kilos
+  log.ej.forEach((e) => { if (anterior(e.x)?.f === log.f) s.rutina?.dias.forEach((d) => d.ej.forEach((r) => { if (r.x === e.x) r.sets.forEach((q, k) => { const h = e.sets[k]; if (h && h[0] > q.kg) q.kg = h[0]; }); })); });
+  verDia(log.f);
+}
+function borrarPasado() { const i = s.logs.findIndex((l) => l.id === ui.pasado.id), [l] = s.logs.splice(i, 1); borrarEntreno(l); ui.pasado = null; ui.hoja = null; avisar('Entreno borrado', () => { s.logs.push(l); guardarEntreno(l); ui.toast = null; }); }
 
 /* Compartir un día */
 const repsTxt = (r, u) => (new Set(r).size === 1 ? `${r.length} × ${r[0]} ${u}` : `${r.join(', ')} ${u}`);
@@ -148,8 +179,10 @@ function mirarEnlace() {
   const c = location.hash.match(/^#dia=([\w-]+)/)?.[1];
   if (c) { history.replaceState(null, '', location.pathname + location.search); recordar(c); } else if (!ui.codigo) { try { ui.codigo = localStorage.getItem(PENDIENTE) || ''; } catch { /* sin almacenamiento */ } }
   if (c && estado.fase === 'lista') abrirRecibido();
+  const v = location.hash.match(/^#amigo=(\w{20,40})$/)?.[1];
+  if (v) { history.replaceState(null, '', location.pathname + location.search); ui.invitado = null; recordarInvitacion(v); } else if (!ui.invitacion) { try { ui.invitacion = localStorage.getItem(INVITACION) || ''; } catch { /* sin almacenamiento */ } }
+  if (v && estado.fase === 'lista') abrirInvitacion();
 }
-addEventListener('hashchange', mirarEnlace); mirarEnlace();
 function anadirRecibido() {
   const r = recibido.value; if (!r || lleno.value) return;
   const ej = r.ej.map(({ e, propio, reps }) => {
@@ -167,6 +200,70 @@ function anadirRecibido() {
 
 // La pestaña del día elegido siempre a la vista
 watch(() => [s.diaSel, s.vista], () => nextTick(() => { const b = pantalla.value?.querySelector('.tabs [aria-pressed=true]'); if (b) b.parentElement.scrollLeft = b.offsetLeft - 20; }), { flush: 'post' });
+
+/* Amigos */
+// Mejor serie: más kilos y, con los mismos kilos, más repeticiones
+const mejorQue = (a, b) => a[0] - b[0] || a[1] - b[1];
+const mio = computed(() => {
+  const marcas = {}, avisos = [];
+  for (const l of ordenados.value) {
+    const rec = [];
+    for (const e of l.ej) { if (!base[e.x]) continue; const m = [...e.sets].sort(mejorQue).pop(), a = marcas[e.x]; if (a && (m[0] > a[0] || (!m[0] && !a[0] && m[1] > a[1]))) rec.push([e.x, m[0], m[1], a[0] || a[1]]); if (!a || mejorQue(m, a) > 0) marcas[e.x] = [m[0], m[1]]; }
+    avisos.push({ f: l.f, dia: l.dia, n: l.ej.length, rec });
+  }
+  return { id: 'yo', nombre: 'Tú', marcas, avisos: avisos.slice(-6) };
+});
+const { amigos, crearEnlace, mirar, aceptar, quitar: dejarAmigo, reintentar: recargarAmigos } = usarAmigos({ estado, base, mio: () => mio.value, nombre: () => s.user.nombre });
+const gente = computed(() => [mio.value, ...amigos.lista]);
+const hace = (f) => { const d = Math.round((fecha(hoyK.value) - fecha(f)) / 864e5); return d <= 0 ? 'Hoy' : d === 1 ? 'Ayer' : d < 7 ? 'Hace ' + d + ' días' : corta(f); };
+const novedades = (quien) => quien.flatMap((p) => p.avisos.map((a) => ({ ...a, p }))).sort((a, b) => (a.f < b.f ? 1 : a.f > b.f ? -1 : b.rec.length - a.rec.length));
+const deAmigos = computed(() => novedades(amigos.lista).slice(0, 8));
+const muro = computed(() => novedades(gente.value).slice(0, 12));
+const marcaTxt = (x, m) => (m[0] ? num(m[0], 2) + ' kg' : m[1] + ' ' + E(x).u);
+const subida = ([x, kg, r, antes]) => '+' + num((kg || r) - antes, 2) + ' ' + (kg ? 'kg' : E(x).u);
+const inicialDe = (p) => (p.id === 'yo' ? s.user.nombre || '?' : p.nombre)[0].toUpperCase();
+// Solo ejercicios que has hecho tú y al menos un amigo
+const conQuien = (x) => amigos.lista.filter((p) => p.marcas[x]);
+const nombres = (l) => new Intl.ListFormat('es').format(l.map((p) => p.nombre));
+const comparables = computed(() => Object.keys(mio.value.marcas).filter((x) => conQuien(x).length).sort((a, b) => conQuien(b).length - conQuien(a).length || E(a).n.localeCompare(E(b).n)));
+const sinMarca = computed(() => amigos.lista.filter((p) => !p.marcas[exAmigos.value]));
+const exAmigos = computed(() => (comparables.value.includes(ui.exAmigos) ? ui.exAmigos : comparables.value[0]));
+const ranking = computed(() => { const x = exAmigos.value; if (!x) return []; const l = gente.value.filter((p) => p.marcas[x]).map((p) => ({ p, m: p.marcas[x] })).sort((a, b) => mejorQue(b.m, a.m)), v = (m) => (l[0].m[0] ? m[0] : m[1]); return l.map((q) => ({ ...q, ancho: Math.max(6, Math.round((100 * v(q.m)) / v(l[0].m))) })); });
+const amigo = computed(() => amigos.lista.find((p) => p.id === ui.amigo));
+const duelo = computed(() => { if (!amigo.value) return []; const a = mio.value.marcas, b = amigo.value.marcas; return Object.keys(a).filter((x) => b[x]).map((x) => ({ x, a: a[x], b: b[x], g: Math.sign(mejorQue(a[x], b[x])) })).sort((p, q) => E(p.x).n.localeCompare(E(q.x).n)); });
+function verAmigo(p) { if (p.id === 'yo') return; ui.amigo = p.id; abrir('amigo'); }
+async function quitarAmigo() {
+  const p = amigo.value; ui.ocupado = true;
+  try { await dejarAmigo(p.id); ui.hoja = null; avisar(p.nombre + ' ya no está en tus amigos'); } catch { ui.hoja = null; avisar('No se ha podido quitar. Comprueba la conexión.'); }
+  ui.ocupado = false;
+}
+
+/* Invitar */
+const enlaceAmigo = computed(() => (ui.miCodigo ? location.origin + location.pathname + '#amigo=' + ui.miCodigo : ''));
+async function invitar() {
+  ui.miCodigo = ''; ui.falloEnlace = false; abrir('invitar');
+  try { ui.miCodigo = await crearEnlace(); } catch { ui.falloEnlace = true; }
+}
+async function copiarInvitacion() { try { await navigator.clipboard.writeText(enlaceAmigo.value); cerrarHoja(); avisar('Enlace copiado. Pégalo donde quieras.'); } catch { avisar('No he podido copiarlo. Mantén pulsado el enlace para copiarlo.'); } }
+async function enviarInvitacion() {
+  try { await navigator.share({ title: 'Rutina de gym', text: 'Añádeme como amigo y comparamos récords:', url: enlaceAmigo.value }); cerrarHoja(); } catch (e) { if (e.name !== 'AbortError') copiarInvitacion(); }
+}
+// La invitación recibida se guarda en el móvil, por si antes hay que entrar con Google
+const INVITACION = 'invitacion-recibida';
+function recordarInvitacion(c) { ui.invitacion = c; try { c ? localStorage.setItem(INVITACION, c) : localStorage.removeItem(INVITACION); } catch { /* sin almacenamiento */ } }
+async function abrirInvitacion() {
+  const c = ui.invitacion; if (!c || ui.invitado) return;
+  let i; try { i = await mirar(c); } catch { return avisar('No he podido abrir la invitación. Comprueba la conexión y vuelve a tocar el enlace.'); }
+  if (c !== ui.invitacion || estado.fase !== 'lista') return;
+  if (!i || i.propia || i.ya) { recordarInvitacion(''); return avisar(!i ? 'La invitación ha caducado. Pide un enlace nuevo.' : i.propia ? 'Este enlace es el tuyo. Envíaselo a otra persona.' : 'Ya sois amigos.'); }
+  ui.invitado = i; if (!ui.hoja) abrir('invitado');
+}
+async function aceptarAmigo() {
+  const i = ui.invitado; ui.ocupado = true;
+  try { await aceptar(i); ir('amigos'); avisar(i.nombre + ' y tú ya sois amigos'); recordarInvitacion(''); ui.invitado = null; }
+  catch (e) { const sinRed = e.code !== 'permission-denied'; if (!sinRed) { recordarInvitacion(''); ui.invitado = null; } ui.hoja = null; avisar(sinRed ? 'No se ha podido aceptar. Comprueba la conexión y vuelve a tocar el enlace.' : 'La invitación ya no vale. Pide un enlace nuevo.'); if (sinRed) ui.invitado = null; }
+  ui.ocupado = false;
+}
 
 /* Entreno */
 function anterior(id) { for (let i = ordenados.value.length - 1; i >= 0; i--) { const e = ordenados.value[i].ej.find((x) => x.x === id); if (e) return { f: ordenados.value[i].f, sets: e.sets }; } return null; }
@@ -224,9 +321,10 @@ const seriesTxt = (sets) => sinPeso.value ? sets.map((q) => q[1]).join(', ') + '
 const ro = new ResizeObserver(([e]) => { if (e.contentRect.width) ancho.value = Math.round(e.contentRect.width); });
 watch(grafico, (n, a) => { if (a) ro.unobserve(a); if (n) ro.observe(n); }, { flush: 'post' });
 
+addEventListener('hashchange', mirarEnlace); mirarEnlace();
 
 // Al entrar con otra cuenta se empieza de cero en pantalla; quien no tiene rutina va directo a crearla
-watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja: null, toast: null, edita: null, resumen: null, nuevo: null }); ir(s.rutina ? 'hoy' : 'crear'); abrirRecibido(); } });
+watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja: null, toast: null, edita: null, resumen: null, nuevo: null, pasado: null, invitado: null, amigo: null }); ir(s.rutina ? 'hoy' : 'crear'); abrirRecibido(); abrirInvitacion(); } });
 </script>
 
 <template>
@@ -246,8 +344,8 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
         <g><rect x="322" y="140" width="30" height="144" rx="12" fill="#d9f57c"/><path d="M340 140a12 12 0 0 1 12 12v120a12 12 0 0 1-12 12z" fill="#b5d550"/><rect x="294" y="164" width="22" height="96" rx="9" fill="#a99ff5"/><path d="M307 164a9 9 0 0 1 9 9v78a9 9 0 0 1-9 9z" fill="#8a7de6"/><rect x="276" y="196" width="12" height="32" rx="4" fill="#fff"/></g>
         <ellipse cx="195" cy="292" rx="180" ry="10" fill="#0d0d0f"/>
       </svg>
-      <h2>{{ recibido ? (recibido.de || 'Alguien') + ' te comparte un día' : 'Monta tu rutina y mira cómo subes' }}</h2>
-      <p>{{ recibido ? 'Entra con Google para ver «' + recibido.nombre + '» y añadirlo a tu rutina.' : 'Elige tus días, pon tus ejercicios y apunta cada serie.' }}</p>
+      <h2>{{ ui.invitacion ? 'Te han invitado a comparar récords' : recibido ? (recibido.de || 'Alguien') + ' te comparte un día' : 'Monta tu rutina y mira cómo subes' }}</h2>
+      <p>{{ ui.invitacion ? 'Entra con Google para ver quién te invita y aceptar.' : recibido ? 'Entra con Google para ver «' + recibido.nombre + '» y añadirlo a tu rutina.' : 'Elige tus días, pon tus ejercicios y apunta cada serie.' }}</p>
       <button class="b blanco" type="button" :disabled="ui.entrando" @click="google()"><svg viewBox="0 0 24 24" class="g" aria-hidden="true"><path fill="#4285F4" d="M22 12.2c0-.7-.1-1.400-.2-2H12v3.900h5.600a4.800 4.800 0 0 1-2 3.100v2.600h3.300c2-1.800 3.100-4.500 3.100-7.600z"/><path fill="#34A853" d="M12 22c2.700 0 5-.9 6.800-2.400l-3.300-2.600c-.9.600-2.100 1-3.500 1a6 6 0 0 1-5.700-4.200H2.900v2.600A10 10 0 0 0 12 22z"/><path fill="#FBBC05" d="M6.300 13.800a6 6 0 0 1 0-3.700V7.500H2.900a10 10 0 0 0 0 9z"/><path fill="#EA4335" d="M12 6c1.500 0 2.800.5 3.900 1.500l2.900-2.900A10 10 0 0 0 2.900 7.500l3.400 2.600A6 6 0 0 1 12 6z"/></svg>{{ ui.entrando ? 'Entrando…' : 'Continuar con Google' }}</button>
       <p v-if="ui.error" class="error" role="alert">{{ ui.error }}</p>
     </section>
@@ -293,6 +391,8 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
       <div class="cabeza">
         <svg class="hojas" viewBox="0 0 390 300" preserveAspectRatio="xMaxYMin slice" aria-hidden="true"><path d="M250 0c-10 60 30 110 90 100 0 40 30 60 70 50V0z" fill="#b9b0f8"/><path d="M-20 210c50-20 90 10 90 60 40-10 70 10 80 50H-20z" fill="#9c91ee"/></svg>
         <header><button class="avatar" type="button" aria-label="Perfil" @click="ir('perfil')">{{ (s.user.nombre || '?')[0] }}</button><p>Hola, {{ s.user.nombre }}</p></header>
+        <div v-if="amigos.lista.length" class="estados" role="list" aria-label="Novedades de tus amigos"><button v-for="(a, i) in deAmigos" :key="i" type="button" role="listitem" @click="verAmigo(a.p)"><span class="avatar">{{ inicialDe(a.p) }}</span><span class="tx"><small>{{ a.p.nombre }} · {{ hace(a.f).toLowerCase() }}</small><template v-if="a.rec.length"><b>🏆 {{ E(a.rec[0][0]).n }}, {{ marcaTxt(a.rec[0][0], a.rec[0].slice(1)) }}</b><small>{{ a.rec.length > 1 ? 'Récord, y ' + (a.rec.length - 1) + ' más' : 'Nuevo récord, ' + subida(a.rec[0]) }}</small></template><template v-else><b>💪 {{ a.dia }}</b><small>Ha hecho {{ a.n }} {{ a.n === 1 ? 'ejercicio' : 'ejercicios' }}</small></template></span></button></div>
+        <button v-else-if="amigos.fase === 'lista'" class="invita" type="button" @click="invitar()"><Ic n="amigos"/><span>Añade amigos y verás aquí sus récords</span><Ic n="sigue"/></button>
         <template v-if="s.rutina && diaHoy">
           <h2>{{ s.vivo ? 'Entreno en marcha' : (hechoHoy ? 'Lo próximo, ' : 'Te toca ') + diaHoy.nombre.toLowerCase() }}</h2>
           <article class="toca">
@@ -311,6 +411,7 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
           <ol class="semana"><li v-for="d in semana" :key="d.n" :class="{ hecho: d.hecho, desc: d.desc, es: d.hoy }"><span>{{ d.l }}</span><b><Ic v-if="d.hecho" n="ok"/><Ic v-else-if="d.desc" n="luna"/><template v-else>{{ d.n }}</template></b><em class="sr">{{ d.nombre }}{{ d.hecho ? ', entrenado' : d.desc ? ', descanso' : '' }}</em></li></ol>
           <button v-if="!hechoHoy" class="descanso" type="button" :aria-pressed="descansa(hoyK)" @click="ponerDescanso(hoyK, !descansa(hoyK))"><Ic n="luna"/><span>{{ descansa(hoyK) ? 'Hoy descansas' : 'Hoy descanso' }}</span><small v-if="descansa(hoyK)">Quitar</small></button>
         </template>
+        <button v-if="s.rutina && s.logs.length < 4" class="invita antes" type="button" @click="pasado()"><span class="emoP" aria-hidden="true">🗓️</span><span class="tx"><b>¿Ya entrenabas antes?</b><small>Añade tus últimos entrenos y empieza con tus kilos</small></span><Ic n="sigue"/></button>
         <button v-if="record" class="record" type="button" @click="s.exSel = record.x; ir('progreso')"><span class="copa"><Ic n="copa"/></span><span><small>Último récord, {{ corta(record.f) }}</small>{{ E(record.x).n }}</span><b>{{ num(record.kg) }} <small>kg</small></b></button>
         <div v-if="s.logs.length" class="dosT">
           <article><p>Entrenos</p><b>{{ ultimos30.n }}</b><small>últimos 30 días</small></article>
@@ -375,10 +476,31 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
         </div>
         <div class="fila"><h3>Días entrenados por semana</h3><button class="enlace" type="button" @click="calendario()">Ver calendario</button></div>
         <div class="barras"><div v-for="w in semanas" :key="w.k" :class="{ ya: w.ya }"><b>{{ w.n }}</b><span><i :style="{ height: Math.min(100, 100 * w.n / w.max) + '%' }"></i></span><small>{{ w.ya ? 'Esta' : corta(w.k) }}</small></div></div>
+        <button class="anade" type="button" @click="pasado()"><Ic n="mas"/>Añadir entreno pasado</button>
         <h3>Historial de {{ E(exSel).n.toLowerCase() }}</h3>
         <ul class="hist"><li v-for="p in [...puntos].reverse().slice(0, 8)" :key="p.f"><time>{{ corta(p.f) }}</time><span>{{ seriesTxt(p.sets) }}</span></li></ul>
       </template>
-      <div v-else class="nada"><span class="emo" aria-hidden="true">📈</span><p>Cuando termines tu primer entreno verás aquí cómo evoluciona cada ejercicio.</p><button class="b lima" type="button" @click="s.rutina ? ir('hoy') : ir('crear')">{{ s.rutina ? 'Ir al entreno de hoy' : 'Crear rutina' }}</button></div>
+      <div v-else class="nada"><span class="emo" aria-hidden="true">📈</span><p>Cuando termines tu primer entreno verás aquí cómo evoluciona cada ejercicio.</p><button class="b lima" type="button" @click="s.rutina ? ir('hoy') : ir('crear')">{{ s.rutina ? 'Ir al entreno de hoy' : 'Crear rutina' }}</button><button class="enlace" type="button" @click="pasado()">Añadir entrenos pasados</button></div>
+    </section>
+
+    <!-- AMIGOS -->
+    <section v-else-if="s.vista === 'amigos'" class="hojaBlanca ami">
+      <div class="fila"><h2>Amigos</h2><button v-if="amigos.fase === 'lista'" class="b mini lila" type="button" @click="invitar()"><Ic n="mas"/>Invitar</button></div>
+      <template v-if="amigos.lista.length">
+        <div class="grupoA"><button v-for="p in amigos.lista" :key="p.id" type="button" :aria-label="'Compararte con ' + p.nombre" @click="verAmigo(p)"><span class="avatar">{{ inicialDe(p) }}</span>{{ p.nombre }}</button></div>
+        <template v-if="exAmigos">
+          <h3>Comparar por ejercicio</h3>
+          <button class="elige" type="button" @click="abrir('cualA')"><Foto :e="E(exAmigos)"/><span class="tx"><small>Ejercicio</small><b>{{ E(exAmigos).n }}</b></span><span class="cambia">Cambiar</span></button>
+          <ol class="rank"><li v-for="(q, i) in ranking" :key="q.p.id" :class="{ yo: q.p.id === 'yo' }"><button type="button" :disabled="q.p.id === 'yo'" @click="verAmigo(q.p)"><b class="pos">{{ i + 1 }}</b><span class="tx"><span class="fila"><b>{{ q.p.nombre }}</b><span><b>{{ marcaTxt(exAmigos, q.m) }}</b><small v-if="q.m[0]"> × {{ q.m[1] }}</small></span></span><i><i :style="{ width: q.ancho + '%' }"></i></i></span></button></li></ol>
+          <p v-if="sinMarca.length" class="peq">{{ nombres(sinMarca) }} no {{ sinMarca.length > 1 ? 'han' : 'ha' }} hecho este ejercicio.</p>
+        </template>
+        <p v-else class="sub">Aún no tienes ejercicios en común con tus amigos. Cuando hagáis el mismo, os podréis comparar aquí.</p>
+        <h3>Novedades</h3>
+        <ul class="muro"><li v-for="(a, i) in muro" :key="i"><span class="avatar" :class="{ yo: a.p.id === 'yo' }">{{ inicialDe(a.p) }}</span><div><p><b>{{ a.p.nombre }}</b> <small>{{ hace(a.f) }}</small></p><p class="sub">{{ a.dia }} · {{ a.n }} {{ a.n === 1 ? 'ejercicio' : 'ejercicios' }}</p><p v-for="r in a.rec.slice(0, 3)" :key="r[0]" class="pr"><span aria-hidden="true">🏆</span><b>{{ E(r[0]).n }}, {{ marcaTxt(r[0], r.slice(1)) }}</b><span class="tag lima">{{ subida(r) }}</span></p><p v-if="a.rec.length > 3" class="peq">y {{ a.rec.length - 3 }} récords más</p></div></li></ul>
+      </template>
+      <div v-else-if="amigos.fase === 'fallo'" class="nada"><span class="emo" aria-hidden="true">📡</span><h2>No puedo cargar tus amigos</h2><p>{{ amigos.motivo }}</p><button class="b lima" type="button" @click="recargarAmigos()">Reintentar</button></div>
+      <p v-else-if="amigos.fase === 'cargando'" class="sub" role="status">Cargando tus amigos…</p>
+      <div v-else class="nada"><span class="emo" aria-hidden="true">🤝</span><h2>Aún no tienes amigos aquí</h2><p>Invítalos con un enlace y podréis comparar vuestros récords.</p><button class="b lima" type="button" @click="invitar()">Invitar a un amigo</button></div>
     </section>
 
     <!-- PERFIL -->
@@ -393,12 +515,12 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
     </section>
   </main>
 
-  <nav v-if="estado.fase === 'lista' && ['hoy','rutina','progreso','perfil'].includes(s.vista)" class="menu" aria-label="Principal">
+  <nav v-if="estado.fase === 'lista' && ['hoy','rutina','progreso','amigos','perfil'].includes(s.vista)" class="menu" aria-label="Principal">
     <button type="button" :aria-current="s.vista === 'hoy' ? 'page' : null" @click="ir('hoy')"><Ic n="casa"/>Hoy</button>
     <button type="button" :aria-current="s.vista === 'rutina' ? 'page' : null" @click="ir('rutina')"><Ic n="pesa"/>Rutina</button>
     <button type="button" class="play" :aria-label="s.vivo ? 'Continuar entreno' : 'Empezar entreno'" @click="empezar(diaHoy)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.500v13a1 1 0 0 0 1.500.8l10-6.500a1 1 0 0 0 0-1.600l-10-6.500A1 1 0 0 0 8 5.500z"/></svg></button>
     <button type="button" :aria-current="s.vista === 'progreso' ? 'page' : null" @click="ir('progreso')"><Ic n="grafica"/>Progreso</button>
-    <button type="button" :aria-current="s.vista === 'perfil' ? 'page' : null" @click="ir('perfil')"><Ic n="persona"/>Perfil</button>
+    <button type="button" :aria-current="s.vista === 'amigos' ? 'page' : null" @click="ir('amigos')"><Ic n="amigos"/>Amigos</button>
   </nav>
 
   <div v-if="ui.toast" class="toast" role="status">{{ ui.toast.txt }}<button v-if="ui.toast.deshacer" type="button" @click="ui.toast.deshacer()">Deshacer</button></div>
@@ -409,9 +531,9 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
       <button v-if="ui.hoja !== 'resumen'" class="redondo cierra" type="button" aria-label="Cerrar" @click="cerrarHoja()"><Ic n="cerrar"/></button>
 
       <template v-if="ui.hoja === 'picker'">
-        <h2>Añadir a {{ dia.nombre.toLowerCase() }}</h2>
+        <h2>Añadir a {{ ui.alPasado ? 'tu entreno' : dia.nombre.toLowerCase() }}</h2>
         <label class="busca"><Ic n="lupa"/><input id="buscar" v-model="ui.buscar" type="search" placeholder="Busca en español o inglés" aria-label="Buscar ejercicio"></label>
-        <div class="chips corre"><button v-for="m in [...(zonasDe(dia).length ? ['De este día'] : []), 'Todos', ...MUSCULOS]" :key="m" type="button" :aria-pressed="ui.filtro === m" @click="ui.filtro = m">{{ m }}</button></div>
+        <div class="chips corre"><button v-for="m in [...(!ui.alPasado && zonasDe(dia).length ? ['De este día'] : []), 'Todos', ...MUSCULOS]" :key="m" type="button" :aria-pressed="ui.filtro === m" @click="ui.filtro = m">{{ m }}</button></div>
         <div class="lista">
           <div v-for="e in lista" :key="e.id" class="item"><button class="ver" type="button" :aria-label="'Ver ' + e.n" @click="verFicha(e.id)"><Foto :e="e"/><span class="tx"><b>{{ e.n }}</b><small>{{ e.m }} · {{ e.eq }}</small></span></button><button class="pon" type="button" :aria-pressed="ui.elegidos.includes(e.id)" :aria-label="'Elegir ' + e.n" @click="marcar(e.id)"><Ic :n="ui.elegidos.includes(e.id) ? 'ok' : 'mas'"/></button></div>
           <p v-if="!lista.length" class="peq">Nada con ese nombre. Puedes crearlo tú.</p>
@@ -432,7 +554,7 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
         <h2>Ejercicio propio</h2>
         <label class="campo">Nombre<input id="propio-n" v-model="ui.propio.n" maxlength="40"></label>
         <div class="chips"><button v-for="m in MUSCULOS" :key="m" type="button" :aria-pressed="ui.propio.m === m" @click="ui.propio.m = m">{{ m }}</button></div>
-        <button class="b negro" type="button" :disabled="!ui.propio.n.trim()" @click="s.rutina || s.vista === 'crear' ? crearPropio() : ir('crear')">Guardar ejercicio</button>
+        <button class="b negro" type="button" :disabled="!ui.propio.n.trim()" @click="s.rutina || ui.alPasado || s.vista === 'crear' ? crearPropio() : ir('crear')">Guardar ejercicio</button>
       </template>
 
       <template v-else-if="ui.hoja === 'editar' && ui.edita">
@@ -457,9 +579,36 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
         <h2>Tu calendario</h2>
         <div class="mes"><button class="redondo" type="button" aria-label="Mes anterior" :disabled="ui.mes <= primerMes" @click="moverMes(-1)"><Ic n="atras"/></button><p aria-live="polite"><b>{{ mes.titulo }}</b><small class="cuenta"><i class="hecho"></i>{{ mes.total }} {{ mes.total === 1 ? 'entreno' : 'entrenos' }}<i class="desc"></i>{{ mes.desc }} {{ mes.desc === 1 ? 'descanso' : 'descansos' }}</small></p><button class="redondo" type="button" aria-label="Mes siguiente" :disabled="ui.mes >= hoyK.slice(0, 7)" @click="moverMes(1)"><Ic n="sigue"/></button></div>
         <div class="cal"><span v-for="l in LETRA" :key="l" aria-hidden="true">{{ l }}</span><i v-for="h in mes.hueco" :key="'h' + h"></i><button v-for="d in mes.dias" :key="d.k" type="button" :class="{ hecho: d.hecho, desc: d.desc, es: d.hoy }" :disabled="d.futuro" :aria-pressed="ui.diaCal === d.k" :aria-label="d.txt + (d.hecho ? ', entrenado' : d.desc ? ', descanso' : '')" @click="ui.diaCal = d.k">{{ d.n }}</button></div>
-        <div v-if="ui.diaCal && !porDia[ui.diaCal]" class="diaCal"><div><small>{{ largo(ui.diaCal, { weekday: 'long', day: 'numeric', month: 'long' }) }}</small><h3>{{ descansa(ui.diaCal) ? 'Descanso' : 'Sin entreno' }}</h3></div><button class="descanso" type="button" :aria-pressed="descansa(ui.diaCal)" @click="ponerDescanso(ui.diaCal, !descansa(ui.diaCal))"><Ic n="luna"/><span>{{ descansa(ui.diaCal) ? 'Día de descanso' : 'Marcar como descanso' }}</span><small v-if="descansa(ui.diaCal)">Quitar</small></button></div>
-        <div v-else-if="ui.diaCal" class="diaCal"><template v-for="l in porDia[ui.diaCal]" :key="l.id"><div><small>{{ largo(l.f, { weekday: 'long', day: 'numeric', month: 'long' }) }}</small><h3>{{ l.dia }}</h3></div><ul><li v-for="(e, i) in l.ej" :key="i"><button type="button" :aria-label="'Ver ' + E(e.x).n" @click="verFicha(e.x)"><Foto :e="E(e.x)"/><span class="tx"><b>{{ E(e.x).n }}</b><small>{{ hechoEn(e) }}</small></span></button></li></ul></template></div>
-        <p v-else class="peq">Toca un día para marcarlo como descanso. Los días que entrenes se marcan solos.</p>
+        <div v-if="ui.diaCal && !porDia[ui.diaCal]" class="diaCal"><div><small>{{ largo(ui.diaCal, { weekday: 'long', day: 'numeric', month: 'long' }) }}</small><h3>{{ descansa(ui.diaCal) ? 'Descanso' : 'Sin entreno' }}</h3></div><button class="b lima" type="button" @click="pasado(ui.diaCal)"><Ic n="mas"/>Añadir lo que entrené</button><button class="descanso" type="button" :aria-pressed="descansa(ui.diaCal)" @click="ponerDescanso(ui.diaCal, !descansa(ui.diaCal))"><Ic n="luna"/><span>{{ descansa(ui.diaCal) ? 'Día de descanso' : 'Marcar como descanso' }}</span><small v-if="descansa(ui.diaCal)">Quitar</small></button></div>
+        <div v-else-if="ui.diaCal" class="diaCal"><template v-for="l in porDia[ui.diaCal]" :key="l.id"><div><small>{{ largo(l.f, { weekday: 'long', day: 'numeric', month: 'long' }) }}</small><div class="fila"><h3>{{ l.dia }}</h3><button class="enlace" type="button" @click="corregir(l)">Corregir</button></div></div><ul><li v-for="(e, i) in l.ej" :key="i"><button type="button" :aria-label="'Ver ' + E(e.x).n" @click="verFicha(e.x)"><Foto :e="E(e.x)"/><span class="tx"><b>{{ E(e.x).n }}</b><small>{{ hechoEn(e) }}</small></span></button></li></ul></template></div>
+        <p v-else class="peq">Toca un día para añadir lo que entrenaste o marcarlo como descanso.</p>
+      </template>
+
+      <template v-else-if="ui.hoja === 'pasado' && ui.pasado">
+        <h2>{{ ui.pasado.id ? 'Corregir entreno' : 'Añadir entreno pasado' }}</h2>
+        <label class="campo">¿Qué día fue?<input id="pas-fecha" v-model="ui.pasado.f" type="date" :min="HACE2" :max="hoyK"></label>
+        <p v-if="fechaMala" class="peq" role="alert">Elige una fecha de los últimos dos años, hasta hoy.</p>
+        <template v-if="!ui.pasado.ej">
+          <h3>¿Qué hiciste?</h3>
+          <button v-for="(d, i) in (s.rutina?.dias || []).filter(d => d.ej.length)" :key="d.id" class="item" type="button" @click="quePasado(d)"><Foto :e="E(d.ej[0].x)"/><span class="tx"><b>{{ d.nombre }}</b><small>{{ d.ej.length }} {{ d.ej.length === 1 ? 'ejercicio' : 'ejercicios' }}</small></span><Ic n="sigue"/></button>
+          <button class="anade" type="button" @click="quePasado(null)"><Ic n="mas"/>Otros ejercicios</button>
+        </template>
+        <template v-else>
+          <label v-if="!ui.pasado.did" class="campo">Nombre<input id="pas-nombre" v-model="ui.pasado.dia" maxlength="40"></label>
+          <h3 v-else>{{ ui.pasado.dia }}</h3>
+          <p v-if="ui.pasado.ej.length && !ui.pasado.id" class="sub fin">Cambia lo que fuera distinto. Toca un ejercicio para abrirlo.</p>
+          <div v-for="(e, i) in ui.pasado.ej" :key="i" class="linP">
+            <button type="button" :aria-expanded="ui.pasado.abierto === i" @click="ui.pasado.abierto = ui.pasado.abierto === i ? -1 : i"><Foto :e="E(e.x)" fija/><span class="tx"><b>{{ E(e.x).n }}</b><small :class="{ sinKg: faltanKg(e) }">{{ resumenLin(e) }}</small></span><Ic :n="ui.pasado.abierto === i ? 'menos' : 'lapiz'"/></button>
+            <div v-if="ui.pasado.abierto === i" class="series"><div class="cab"><span>Serie</span><span>Kg</span><span>{{ E(e.x).u === 's' ? 'Segundos' : 'Reps' }}</span><span></span></div>
+              <div v-for="(q, k) in e.sets" :key="k" class="serie"><b>{{ k + 1 }}</b><Paso :model-value="q.kg" @update:model-value="ponerKg(e.sets, k, $event)" :paso="2.5" :nombre="'kilos, serie ' + (k + 1)" :id="'pk' + k"/><Paso v-model="q.reps" :min="1" :paso="E(e.x).u === 's' ? 5 : 1" :nombre="'repeticiones, serie ' + (k + 1)" :id="'pr' + k"/><button class="check quita" type="button" :disabled="e.sets.length === 1" :aria-label="'Quitar serie ' + (k + 1)" @click="e.sets.splice(k, 1)"><Ic n="cerrar"/></button></div>
+              <div class="fila"><button class="enlace" type="button" @click="e.sets.push({ ...e.sets[e.sets.length - 1] })">Añadir serie</button><button class="enlace" type="button" @click="ui.pasado.ej.splice(i, 1); ui.pasado.abierto = -1">No lo hice</button></div>
+            </div>
+          </div>
+          <button class="anade" type="button" @click="pickerPasado()"><Ic n="mas"/>Añadir ejercicio</button>
+          <p v-if="ui.pasado.aviso && ui.pasado.ej.some(faltanKg)" class="nuevoR" role="alert">Faltan los kilos de {{ E(ui.pasado.ej.find(faltanKg).x).n.toLowerCase() }}. Si no lo hiciste, toca «No lo hice».</p>
+          <button class="b lima" type="button" :disabled="!ui.pasado.ej.length || fechaMala" @click="guardarPasado()">Guardar entreno</button>
+          <button v-if="ui.pasado.id" class="enlace" type="button" @click="borrarPasado()">Borrar este entreno</button>
+        </template>
       </template>
 
       <template v-else-if="ui.hoja === 'compartir'">
@@ -475,6 +624,42 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
         <div class="diaCal"><ul><li v-for="(q, i) in recibido.ej" :key="i"><Foto :e="q.e"/><span class="tx"><b>{{ q.e.n }}</b><small>{{ repsTxt(q.reps, q.e.u || 'reps') }}</small></span></li></ul></div>
         <p class="sub fin">{{ lleno ? 'Tu rutina ya tiene 7 días, que es el máximo. Borra uno y vuelve a abrir el enlace.' : s.rutina ? 'Se añade como un día más. Tu rutina no cambia en lo demás y los kilos los pones tú.' : 'Será el primer día de tu rutina. Los kilos los pones tú.' }}</p>
         <button v-if="!lleno" class="b lima" type="button" @click="anadirRecibido()">Añadir a mi rutina</button><button class="enlace" type="button" @click="cerrarHoja()">{{ lleno ? 'Cerrar' : 'Ahora no' }}</button>
+      </template>
+
+      <template v-else-if="ui.hoja === 'amigo' && amigo">
+        <div class="cara"><span><span class="avatar yo">{{ inicialDe(mio) }}</span>Tú</span><b>{{ duelo.filter(q => q.g > 0).length }}<i>a</i>{{ duelo.filter(q => q.g < 0).length }}</b><span><span class="avatar">{{ inicialDe(amigo) }}</span>{{ amigo.nombre }}</span></div>
+        <p class="sub centro">{{ duelo.length ? 'Ejercicios en los que va mejor cada persona' : 'Todavía no tenéis ejercicios en común.' }}</p>
+        <ul class="duelo"><li v-for="q in duelo" :key="q.x"><p>{{ E(q.x).n }}</p><span :class="{ gana: q.g > 0 }">{{ marcaTxt(q.x, q.a) }}<small v-if="q.a[0]"> × {{ q.a[1] }}</small></span><span :class="{ gana: q.g < 0 }">{{ marcaTxt(q.x, q.b) }}<small v-if="q.b[0]"> × {{ q.b[1] }}</small></span></li></ul>
+        <button class="enlace" type="button" @click="ui.hoja = 'quitarA'">Quitar de mis amigos</button>
+      </template>
+
+      <template v-else-if="ui.hoja === 'cualA'">
+        <h2>Comparar en…</h2>
+        <p class="sub fin">Ejercicios que hacéis tú y algún amigo.</p>
+        <div class="lista"><button v-for="id in comparables" :key="id" class="item" type="button" :aria-pressed="id === exAmigos" @click="ui.exAmigos = id; cerrarHoja()"><Foto :e="E(id)"/><span class="tx"><b>{{ E(id).n }}</b><small>Con {{ nombres(conQuien(id)) }}</small></span><Ic v-if="id === exAmigos" n="ok"/></button></div>
+      </template>
+
+      <template v-else-if="ui.hoja === 'quitarA' && amigo">
+        <h2>¿Quitar a {{ amigo.nombre }}?</h2><p class="sub fin">Dejaréis de ver los récords del otro. Para volver a ser amigos hará falta una invitación nueva.</p>
+        <button class="b negro" type="button" :disabled="ui.ocupado" @click="quitarAmigo()">{{ ui.ocupado ? 'Quitando…' : 'Quitar' }}</button><button class="enlace" type="button" @click="cerrarHoja()">Cancelar</button>
+      </template>
+
+      <template v-else-if="ui.hoja === 'invitar'">
+        <h2>Invitar a un amigo</h2>
+        <p class="sub fin">Envíale tu enlace. Cuando lo acepte, os veréis en Amigos. Vale 7 días y puede aceptarlo cualquiera que lo tenga.</p>
+        <ul class="ve"><li><Ic n="ok"/>Veréis vuestros nombres, qué días entrenáis y vuestros récords con sus kilos.</li><li><Ic n="cerrar"/>No se ven el correo, la rutina ni los descansos.</li></ul>
+        <template v-if="ui.falloEnlace"><p class="nuevoR" role="alert">No he podido crear el enlace. Comprueba la conexión.</p><button class="b lima" type="button" @click="invitar()">Reintentar</button></template>
+        <template v-else>
+          <button v-if="puedeCompartir" class="b lima" type="button" :disabled="!ui.miCodigo" @click="enviarInvitacion()"><Ic n="compartir"/>{{ ui.miCodigo ? 'Enviar enlace' : 'Preparando enlace…' }}</button>
+          <button class="b" :class="puedeCompartir ? 'gris' : 'lima'" type="button" :disabled="!ui.miCodigo" @click="copiarInvitacion()">{{ ui.miCodigo || puedeCompartir ? 'Copiar enlace' : 'Preparando enlace…' }}</button>
+          <input v-if="ui.miCodigo" class="enlaceTxt" readonly aria-label="Enlace para invitar" :value="enlaceAmigo" @focus="$event.target.select()">
+        </template>
+      </template>
+
+      <template v-else-if="ui.hoja === 'invitado' && ui.invitado">
+        <div class="deQuien"><small>Invitación</small><h2>{{ ui.invitado.nombre }} quiere comparar récords contigo</h2></div>
+        <p class="sub fin">Si aceptas, os veréis los nombres, los días que entrenáis y los récords con sus kilos. Podrás quitarlo cuando quieras.</p>
+        <button class="b lima" type="button" :disabled="ui.ocupado" @click="aceptarAmigo()">{{ ui.ocupado ? 'Aceptando…' : 'Aceptar' }}</button><button class="enlace" type="button" @click="cerrarHoja()">Ahora no</button>
       </template>
 
       <template v-else-if="ui.hoja === 'cual'">

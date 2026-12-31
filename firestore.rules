@@ -1,8 +1,43 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function dentro() { return request.auth != null; }
+    function soy(uid) { return dentro() && request.auth.uid == uid; }
+
+    // Tu rutina, tus entrenos y tus descansos: solo tú
     match /users/{uid}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      allow read, write: if soy(uid);
+    }
+
+    // Tu nombre, tus récords y tus últimos entrenos: los lees tú y tus amigos, y solo los escribes tú
+    function pareja(a, b) { return a < b ? a + '_' + b : b + '_' + a; }
+    match /publico/{uid} {
+      allow read: if soy(uid) || (dentro() && exists(/databases/$(database)/documents/amistades/$(pareja(request.auth.uid, uid))));
+      allow create, update: if soy(uid) && request.resource.data.keys().hasOnly(['nombre', 'marcas', 'avisos']);
+      allow delete: if soy(uid);
+    }
+
+    // El enlace para invitar vale 7 días. Hay que tener el código: no se pueden listar
+    function vigente(i) { return request.time < i.creada + duration.value(7, 'd'); }
+    match /invitaciones/{codigo} {
+      allow get: if dentro() && (resource.data.de == request.auth.uid || vigente(resource.data));
+      allow create: if soy(request.resource.data.de) && codigo.size() >= 20
+        && request.resource.data.keys().hasOnly(['de', 'nombre', 'creada']) && request.resource.data.creada == request.time;
+      allow delete: if dentro() && resource.data.de == request.auth.uid;
+    }
+
+    // Una amistad solo se crea con el enlace de la otra persona, y la puede quitar cualquiera de las dos
+    function invitaA(d, otro) {
+      let i = get(/databases/$(database)/documents/invitaciones/$(d.codigo)).data;
+      return i.de == otro && vigente(i);
+    }
+    match /amistades/{id} {
+      allow read, delete: if dentro() && request.auth.uid in resource.data.uids;
+      allow create: if dentro() && request.resource.data.keys().hasOnly(['uids', 'codigo', 'creada'])
+        && request.resource.data.uids.size() == 2 && request.resource.data.uids[0] < request.resource.data.uids[1]
+        && id == request.resource.data.uids[0] + '_' + request.resource.data.uids[1]
+        && request.auth.uid in request.resource.data.uids
+        && invitaA(request.resource.data, request.resource.data.uids[0] == request.auth.uid ? request.resource.data.uids[1] : request.resource.data.uids[0]);
     }
   }
 }

@@ -42,7 +42,14 @@ export function usarDatos() {
     return setDoc(doc(db, 'users', uid), f).catch(fallo);
   }
   // merge: añade el entreno al mes sin tocar los demás, también si se guarda sin conexión
-  function guardarEntreno(l) { const c = copia(l); setDoc(doc(db, 'users', uid, 'entrenos', mesDe(c.f)), { entrenos: { [c.id]: aNube(c) } }, { merge: true }).catch(fallo); }
+  // antes: la fecha que tenía, por si al corregirlo pasa a otro mes
+  function guardarEntreno(l, antes) {
+    const c = copia(l), col = collection(db, 'users', uid, 'entrenos'), lote = writeBatch(db);
+    if (antes && mesDe(antes) !== mesDe(c.f)) lote.set(doc(col, mesDe(antes)), { entrenos: { [c.id]: deleteField() } }, { merge: true });
+    lote.set(doc(col, mesDe(c.f)), { entrenos: { [c.id]: aNube(c) } }, { merge: true });
+    lote.commit().catch(fallo);
+  }
+  function borrarEntreno(l) { setDoc(doc(db, 'users', uid, 'entrenos', mesDe(l.f)), { entrenos: { [l.id]: deleteField() } }, { merge: true }).catch(fallo); }
   function guardarDescanso(f, si) { setDoc(doc(db, 'users', uid, 'entrenos', mesDe(f)), { descansos: { [f]: si ? true : deleteField() } }, { merge: true }).catch(fallo); }
   // Pasa los entrenos sueltos de la primera versión a su mes. Copia y borrado van juntos: o se hace todo o nada
   function agruparPorMes(docs) {
@@ -105,7 +112,7 @@ export function usarDatos() {
   addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') guardarYa(); });
   addEventListener('pagehide', guardarYa);
 
-  return { s, estado, reintentar, guardarYa, guardarEntreno, guardarDescanso };
+  return { s, estado, reintentar, guardarYa, guardarEntreno, borrarEntreno, guardarDescanso };
 }
 
 // Firestore devuelve las claves en otro orden, así que se comparan ordenadas
