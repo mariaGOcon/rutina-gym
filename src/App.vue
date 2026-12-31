@@ -157,7 +157,7 @@ function guardarPasado() {
   ponerDescanso(log.f, false);
   // Si es lo último que hiciste de un ejercicio, la rutina empieza con esos kilos
   log.ej.forEach((e) => { if (anterior(e.x)?.f === log.f) s.rutina?.dias.forEach((d) => d.ej.forEach((r) => { if (r.x === e.x) r.sets.forEach((q, k) => { const h = e.sets[k]; if (h && h[0] > q.kg) q.kg = h[0]; }); })); });
-  verDia(log.f);
+  guardarYa(); verDia(log.f);
 }
 function borrarPasado() { const i = s.logs.findIndex((l) => l.id === ui.pasado.id), [l] = s.logs.splice(i, 1); borrarEntreno(l); ui.pasado = null; ui.hoja = null; avisar('Entreno borrado', () => { s.logs.push(l); guardarEntreno(l); ui.toast = null; }); }
 
@@ -286,10 +286,25 @@ function terminar() {
   s.logs.push(log); ponerDescanso(log.f, false); guardarEntreno(log);
   const d = s.rutina?.dias.find((x) => x.id === v.dia); let sube = 0;
   d?.ej.forEach((e) => { const h = v.ej.find((x) => x.x === e.x); let si = false; e.sets.forEach((q, i) => { const r = h?.sets[i]; if (r?.ok && r.kg > q.kg) { q.kg = r.kg; si = true; } }); if (si) sube++; });
+  guardarYa(); // sin esperar: al terminar es fácil cerrar la app enseguida
   ui.resumen = { dia: v.nombre, ej: ej.length, series: ej.reduce((a, e) => a + e.sets.length, 0), kg: volumen(log), records, sube };
   s.exSel = records[0]?.x || ej[0].x; s.vivo = null; ir('hoy'); ui.hoja = 'resumen';
 }
 function descartar() { s.vivo = null; ir('hoy'); }
+
+/* Subir peso */
+// 12 repeticiones o más en la primera serie, o 10 en las siguientes, y toca subir. Con poco peso se sube de 1 en 1
+const masKg = (kg) => Math.round((kg + (kg < 10 ? 1 : 2.5)) * 100) / 100;
+const subir = computed(() => {
+  const e = act.value; if (!e || E(e.x).u === 's') return null;
+  const i = e.sets.findLastIndex((q) => q.ok), sig = e.sets.findIndex((q, j) => j > i && !q.ok); if (sig < 0) return null;
+  let kg, reps;
+  if (i < 0) [kg, reps] = (anterior(e.x)?.sets || []).filter((q) => q[1] >= 12).sort((a, b) => b[0] - a[0])[0] || [];
+  else if (e.sets[i].reps >= (i ? 10 : 12)) ({ kg, reps } = e.sets[i]);
+  if (!kg || e.no === i) return null;
+  const a = masKg(kg); return e.sets[sig].kg < a ? { i, kg, reps, a } : null;
+});
+function subirPeso() { const { i, a } = subir.value; act.value.sets.forEach((q, j) => { if (j > i && !q.ok && q.kg < a) q.kg = a; }); }
 
 /* Progreso */
 const conDatos = computed(() => { const c = {}; s.logs.forEach((l) => l.ej.forEach((e) => (c[e.x] = (c[e.x] || 0) + 1))); return Object.keys(c).sort((a, b) => c[b] - c[a] || E(a).n.localeCompare(E(b).n)); });
@@ -446,8 +461,10 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
       <h2>{{ E(act.x).n }}</h2>
       <p v-if="anterior(act.x)" class="sub">Última vez, {{ corta(anterior(act.x).f) }}: {{ anterior(act.x).sets.map(q => (q[0] ? num(q[0], 2) + '×' : '') + q[1]).join(', ') }}</p>
       <p v-else class="sub">Primera vez que lo haces.</p>
+      <div v-if="subir && subir.i < 0" class="subir" role="status"><span class="flecha"><Ic n="arriba"/></span><span class="tx"><b>Puedes subir el peso</b><small>La última vez hiciste {{ subir.reps }} con {{ num(subir.kg, 2) }} kg</small></span><button class="redondo" type="button" aria-label="Ahora no" @click="act.no = subir.i"><Ic n="cerrar"/></button><button class="b negro" type="button" @click="subirPeso()">Subir a {{ num(subir.a, 2) }} kg</button></div>
       <div class="series"><div class="cab"><span>Serie</span><span>Kg</span><span>{{ E(act.x).u === 's' ? 'Segundos' : 'Reps' }}</span><span></span></div>
-        <div v-for="(q, i) in act.sets" :key="s.vivo.i + '-' + i" class="serie" :class="{ ok: q.ok }"><b>{{ i + 1 }}</b><Paso :model-value="q.kg" @update:model-value="ponerKg(act.sets, i, $event)" :paso="2.5" :nombre="'kilos, serie ' + (i + 1)" :id="'kg' + i"/><Paso v-model="q.reps" :paso="E(act.x).u === 's' ? 5 : 1" :nombre="'repeticiones, serie ' + (i + 1)" :id="'rp' + i"/><button class="check" type="button" :aria-pressed="q.ok" :aria-label="'Serie ' + (i + 1) + ' hecha'" @click="q.ok = !q.ok"><Ic n="ok"/></button></div>
+        <template v-for="(q, i) in act.sets" :key="s.vivo.i + '-' + i"><div class="serie" :class="{ ok: q.ok }"><b>{{ i + 1 }}</b><Paso :model-value="q.kg" @update:model-value="ponerKg(act.sets, i, $event)" :paso="2.5" :nombre="'kilos, serie ' + (i + 1)" :id="'kg' + i"/><Paso v-model="q.reps" :paso="E(act.x).u === 's' ? 5 : 1" :nombre="'repeticiones, serie ' + (i + 1)" :id="'rp' + i"/><button class="check" type="button" :aria-pressed="q.ok" :aria-label="'Serie ' + (i + 1) + ' hecha'" @click="q.ok = !q.ok"><Ic n="ok"/></button></div>
+        <div v-if="subir && subir.i === i" class="subir" role="status"><span class="flecha"><Ic n="arriba"/></span><span class="tx"><b>Puedes subir el peso</b><small>Has hecho {{ subir.reps }} con {{ num(subir.kg, 2) }} kg</small></span><button class="redondo" type="button" aria-label="Ahora no" @click="act.no = subir.i"><Ic n="cerrar"/></button><button class="b negro" type="button" @click="subirPeso()">Subir a {{ num(subir.a, 2) }} kg</button></div></template>
       </div>
       <div class="fila"><button class="enlace" type="button" @click="otraSerie()">Añadir serie</button><button v-if="act.sets.length > 1" class="enlace" type="button" @click="act.sets.pop()">Quitar la última</button></div>
       <button v-if="avance === 100" class="b lima" type="button" @click="terminar()">Terminar entreno</button>
