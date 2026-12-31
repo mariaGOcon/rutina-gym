@@ -265,9 +265,9 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
         <span class="pasos" :aria-label="'Paso ' + (ui.nuevo.paso + 1) + ' de ' + (ui.nuevo.n + 1)"><i v-for="k in ui.nuevo.n + 1" :key="k" :class="{ on: k <= ui.nuevo.paso + 1 }"></i></span>
       </header>
       <template v-if="ui.nuevo.paso === 0">
-        <h2>¿Cuántos días entrenas?</h2>
-        <div class="gran"><b>{{ ui.nuevo.n }}</b><span>{{ ui.nuevo.n === 1 ? 'día' : 'días' }} de rutina</span></div>
-        <div class="siete" role="group" aria-label="Días de rutina"><button v-for="n in 7" :key="n" type="button" :aria-pressed="ui.nuevo.n === n" @click="elegirDias(n)">{{ n }}</button></div>
+        <div><h2>¿Cómo repartes tu rutina?</h2><p class="sub">Elige en cuántos días distintos la divides. Si un día haces pecho y otro pierna, son 2, aunque los repitas en la semana.</p></div>
+        <div class="gran"><b>{{ ui.nuevo.n }}</b><span>{{ ui.nuevo.n === 1 ? 'día para todo' : 'días distintos' }}</span></div>
+        <div class="siete" role="group" aria-label="Días distintos de la rutina"><button v-for="n in 7" :key="n" type="button" :aria-pressed="ui.nuevo.n === n" @click="elegirDias(n)">{{ n }}</button></div>
         <label class="campo">Nombre de la rutina<input id="r-nombre" v-model="ui.nuevo.nombre" maxlength="40"></label>
         <p v-if="s.rutina" class="peq">Sustituye a «{{ s.rutina.nombre }}». Tu historial de entrenos se mantiene.</p>
         <button class="b negro pie" type="button" @click="seguir()">Elegir zonas y ejercicios</button>
@@ -302,7 +302,7 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
             <button class="b negro" type="button" @click="empezar(diaHoy)">{{ s.vivo ? 'Continuar' : 'Empezar entreno' }}</button>
           </article>
         </template>
-        <template v-else><h2>Aún no tienes rutina</h2><article class="toca vacia"><p>Elige cuántos días entrenas y la montamos en un minuto.</p><button class="b negro" type="button" @click="ir('crear')">Crear mi rutina</button></article></template>
+        <template v-else><h2>Aún no tienes rutina</h2><article class="toca vacia"><p>Elige cómo la repartes y qué ejercicios haces cada día.</p><button class="b negro" type="button" @click="ir('crear')">Crear mi rutina</button></article></template>
       </div>
       <div class="cuerpo">
         <div v-if="!s.rutina && !s.logs.length" class="falta"><span aria-hidden="true">🏋️</span><h3>Falta crear tu rutina</h3><p class="sub">Cuando la tengas, aquí verás tu semana, tus récords y tu progreso.</p></div>
@@ -333,7 +333,7 @@ watch(() => estado.fase, (f) => { if (f === 'lista') { Object.assign(ui, { hoja:
         <button class="anade" type="button" @click="abrirPicker()"><Ic n="mas"/>Añadir ejercicio</button>
         <button v-if="dia.ej.length" class="b negro" type="button" @click="empezar(dia)">{{ s.vivo ? 'Continuar entreno en marcha' : 'Entrenar este día' }}</button>
       </template>
-      <div v-else class="nada"><span class="emo" aria-hidden="true">📝</span><h2>Aún no tienes rutina</h2><p>Di cuántos días entrenas y reparte los ejercicios.</p><button class="b lima" type="button" @click="ir('crear')">Crear rutina</button></div>
+      <div v-else class="nada"><span class="emo" aria-hidden="true">📝</span><h2>Aún no tienes rutina</h2><p>Elige cómo la repartes y qué ejercicios haces cada día.</p><button class="b lima" type="button" @click="ir('crear')">Crear rutina</button></div>
     </section>
 
     <!-- ENTRENO -->
